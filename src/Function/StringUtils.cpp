@@ -53,6 +53,18 @@ namespace StringUtils
         return std::wstring(first, last);
     }
 
+    std::wstring trimSpaceTabOrCR(const std::wstring& value)
+    {
+        const size_t firstNonWhitespace = value.find_first_not_of(L" \t\r");
+        const size_t lastNonWhitespace = value.find_last_not_of(L" \t\r");
+        if (firstNonWhitespace == std::wstring::npos)
+        {
+            return L"";
+        }
+
+        return value.substr(firstNonWhitespace, lastNonWhitespace - firstNonWhitespace + 1);
+    }
+
     std::vector<std::wstring> splitByComma(const std::wstring& text)
     {
         std::vector<std::wstring> parts;

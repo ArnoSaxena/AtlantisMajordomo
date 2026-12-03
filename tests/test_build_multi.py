@@ -1,6 +1,7 @@
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, mock_open, patch
 
@@ -162,6 +163,33 @@ class VisualStudioWorkflowTests(unittest.TestCase):
     def test_configure_does_not_clean_a_matching_cache(self):
         self.configure()
         self.clean.assert_not_called()
+
+
+class AboutVersionTests(unittest.TestCase):
+    def test_bump_about_version_updates_both_backend_headers(self):
+        workflow = load_workflow("Visual Studio 18 2026")
+        bump_globals = workflow["bump_about_version"].__globals__
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            include_directory = Path(temporary_directory) / "include" / "GUI"
+            win32_header = include_directory / "Win32" / "MainWindowWin.hpp"
+            qt_header = include_directory / "Qt" / "MainWindowQt.hpp"
+            win32_header.parent.mkdir(parents=True)
+            qt_header.parent.mkdir(parents=True)
+            win32_header.write_text(
+                'static constexpr wchar_t kAboutVersion[] = L"1.3.459";\n',
+                encoding="utf-8",
+            )
+            qt_header.write_text(
+                'static constexpr const char* kAboutVersion = "1.3.271";\n',
+                encoding="utf-8",
+            )
+
+            with patch.dict(bump_globals, src_working_dir=temporary_directory):
+                workflow["bump_about_version"]()
+
+            self.assertIn("1.3.460", win32_header.read_text(encoding="utf-8"))
+            self.assertIn("1.3.272", qt_header.read_text(encoding="utf-8"))
 
 
 class CommandExecutionTests(unittest.TestCase):

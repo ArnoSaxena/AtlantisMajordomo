@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <stdexcept>
 #include <utility>
 
 AppData::AppData(Repositories repositories)
@@ -239,6 +240,20 @@ bool AppData::getLeaderMages() const
 void AppData::setLeaderMages(bool leaderMages)
 {
   leaderMages_ = leaderMages;
+}
+
+int AppData::getTaxPerMan() const
+{
+  return taxPerMan_;
+}
+
+void AppData::setTaxPerMan(int taxPerMan)
+{
+  if (taxPerMan <= 0)
+  {
+    throw std::invalid_argument("taxPerMan must be a positive integer.");
+  }
+  taxPerMan_ = taxPerMan;
 }
 
 std::vector<std::wstring> AppData::getFlyingShipTypeTokens() const

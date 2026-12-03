@@ -2424,8 +2424,9 @@ namespace
           return;
         }
 
-        const int silverCapacity = manCount * 50;
-        const int silverAmount = std::min(silverCapacity, simulation.remainingTaxableIncome);
+        const long long silverCapacity = static_cast<long long>(manCount) * appData.getTaxPerMan();
+        const int silverAmount = static_cast<int>(
+          std::min(silverCapacity, static_cast<long long>(simulation.remainingTaxableIncome)));
         if (silverAmount <= 0)
         {
           return;

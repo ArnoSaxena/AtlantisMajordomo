@@ -1,12 +1,13 @@
 #include "Function/LocalEngineRunUtils.hpp"
 
+#include "Function/LocalEngineFileOperations.hpp"
 #include "Function/MonthUtils.hpp"
 #include "Function/StringUtils.hpp"
 
 #include <algorithm>
-#include <fstream>
 #include <functional>
 #include <limits>
+#include <sstream>
 #include <vector>
 
 namespace
@@ -76,36 +77,43 @@ bool templateNumberFromPath(const std::filesystem::path& path, int& number)
 }
 
 bool removeMatchingFiles(const std::filesystem::path& folder,
-                         const std::function<bool(const std::filesystem::path&)>& predicate)
+                         const std::function<bool(const std::filesystem::path&)>& predicate,
+                         LocalEngineFileOperations::IFileOperations& fileOperations)
 {
-  std::error_code error;
-  for (const auto& entry : std::filesystem::directory_iterator(folder, error))
+  std::vector<LocalEngineFileOperations::DirectoryEntry> entries;
+  if (!fileOperations.listDirectory(folder, entries))
   {
-    if (error) return false;
-    if (entry.is_regular_file(error) && predicate(entry.path()))
-    {
-      std::filesystem::remove(entry.path(), error);
-      if (error) return false;
-    }
+    return false;
   }
-  return !error;
+
+  for (const auto& entry : entries)
+  {
+    if (entry.isRegularFile && predicate(entry.path) && !fileOperations.remove(entry.path))
+      return false;
+  }
+  return true;
 }
 
-bool hasOrderFile(const std::filesystem::path& folder, int factionNumber)
+bool hasOrderFile(const std::filesystem::path& folder,
+                  int factionNumber,
+                  LocalEngineFileOperations::IFileOperations& fileOperations)
 {
-  std::error_code error;
   const std::filesystem::path singular = folder / (L"order." + std::to_wstring(factionNumber));
-  if (std::filesystem::is_regular_file(singular, error)) return true;
-  error.clear();
+  bool isFile = false;
+  if (fileOperations.isRegularFile(singular, isFile) && isFile) return true;
+
   const std::filesystem::path plural = folder / (L"orders." + std::to_wstring(factionNumber));
-  return std::filesystem::is_regular_file(plural, error);
+  if (!fileOperations.isRegularFile(plural, isFile)) return false;
+  return isFile;
 }
 
-int readTurnNumberFromFile(const std::filesystem::path& path)
+int readTurnNumberFromFile(const std::filesystem::path& path,
+                           const LocalEngineFileOperations::IFileOperations& fileOperations)
 {
-  std::wifstream input(path);
-  if (!input.is_open()) return 0;
+  std::wstring content;
+  if (!fileOperations.readTextFile(path, content)) return 0;
 
+  std::wistringstream input(content);
   std::wstring line;
   while (std::getline(input, line))
   {
@@ -119,20 +127,23 @@ int readTurnNumberFromFile(const std::filesystem::path& path)
   return 0;
 }
 
-bool updatePlayerOrderTurns(const std::filesystem::path& folder)
+bool updatePlayerOrderTurns(const std::filesystem::path& folder,
+                            LocalEngineFileOperations::IFileOperations& fileOperations)
 {
   const std::filesystem::path playerFile = folder / L"player.in";
-  const int playersTurn = readTurnNumberFromFile(folder / L"players.in");
-  std::error_code existenceError;
-  if (!std::filesystem::exists(playerFile, existenceError))
+  const int playersTurn = readTurnNumberFromFile(folder / L"players.in", fileOperations);
+  bool playerFileExists = false;
+  if (!fileOperations.exists(playerFile, playerFileExists))
   {
-    return !existenceError;
+    return false;
   }
+  if (!playerFileExists) return true;
 
-  std::wifstream input(playerFile);
-  if (!input.is_open()) return false;
+  std::wstring content;
+  if (!fileOperations.readTextFile(playerFile, content)) return false;
 
   std::vector<std::wstring> lines;
+  std::wistringstream input(content);
   std::wstring line;
   int currentTurn = 0;
   int playerTurn = 0;
@@ -146,7 +157,7 @@ bool updatePlayerOrderTurns(const std::filesystem::path& folder)
       foundTurn = parseNonNegativeNumber(trim(trimmedLine.substr(11)), playerTurn);
     }
   }
-  if (input.bad() || !foundTurn) return false;
+  if (!foundTurn) return false;
 
   currentTurn = (std::max)(playerTurn, playersTurn);
 
@@ -165,7 +176,7 @@ bool updatePlayerOrderTurns(const std::filesystem::path& folder)
     {
       int factionNumber = 0;
       updateCurrentFaction = parsePositiveNumber(trim(trimmedLine.substr(8)), factionNumber)
-        && hasOrderFile(folder, factionNumber);
+        && hasOrderFile(folder, factionNumber, fileOperations);
       continue;
     }
 
@@ -182,25 +193,20 @@ bool updatePlayerOrderTurns(const std::filesystem::path& folder)
   }
 
   const std::filesystem::path temporaryFile = folder / L"player.in.tmp";
-  std::wofstream output(temporaryFile, std::ios::trunc);
-  if (!output.is_open()) return false;
+  std::wostringstream output;
   for (const std::wstring& outputLine : lines)
   {
     output << outputLine << L'\n';
   }
-  output.close();
-  if (!output) return false;
-
-  std::error_code error;
-  std::filesystem::remove(playerFile, error);
-  if (error) return false;
-  std::filesystem::rename(temporaryFile, playerFile, error);
-  return !error;
+  if (!fileOperations.writeTextFile(temporaryFile, output.str())) return false;
+  if (!fileOperations.remove(playerFile)) return false;
+  return fileOperations.rename(temporaryFile, playerFile);
 }
 
-int readCurrentTurn(const std::filesystem::path& folder)
+int readCurrentTurn(const std::filesystem::path& folder,
+                    const LocalEngineFileOperations::IFileOperations& fileOperations)
 {
-  return readTurnNumberFromFile(folder / L"players.out");
+  return readTurnNumberFromFile(folder / L"players.out", fileOperations);
 }
 }
 
@@ -208,9 +214,15 @@ namespace LocalEngineRunUtils
 {
 RunStatus prepareRun(const std::filesystem::path& enginePath)
 {
+  return prepareRun(enginePath, LocalEngineFileOperations::native());
+}
+
+RunStatus prepareRun(const std::filesystem::path& enginePath,
+                     LocalEngineFileOperations::IFileOperations& fileOperations)
+{
   const std::filesystem::path folder = enginePath.parent_path();
-  std::error_code error;
-  if (folder.empty() || !std::filesystem::is_directory(folder, error) || error)
+  bool isFolder = false;
+  if (folder.empty() || !fileOperations.isDirectory(folder, isFolder) || !isFolder)
   {
     return RunStatus::EngineFolderError;
   }
@@ -218,23 +230,26 @@ RunStatus prepareRun(const std::filesystem::path& enginePath)
   if (!removeMatchingFiles(folder, [](const std::filesystem::path& path)
   {
     return path.extension() == L".in";
-  }))
+  }, fileOperations))
   {
     return RunStatus::PreparationError;
   }
 
-  for (const auto& entry : std::filesystem::directory_iterator(folder, error))
+  std::vector<LocalEngineFileOperations::DirectoryEntry> entries;
+  if (!fileOperations.listDirectory(folder, entries))
   {
-    if (error) return RunStatus::PreparationError;
-    if (!entry.is_regular_file(error) || entry.path().extension() != L".out") continue;
+    return RunStatus::PreparationError;
+  }
+  for (const auto& entry : entries)
+  {
+    if (!entry.isRegularFile || entry.path.extension() != L".out") continue;
 
-    std::filesystem::path destination = entry.path();
+    std::filesystem::path destination = entry.path;
     destination.replace_extension(L".in");
-    std::filesystem::rename(entry.path(), destination, error);
-    if (error) return RunStatus::PreparationError;
+    if (!fileOperations.rename(entry.path, destination)) return RunStatus::PreparationError;
   }
 
-  if (!updatePlayerOrderTurns(folder))
+  if (!updatePlayerOrderTurns(folder, fileOperations))
   {
     return RunStatus::PreparationError;
   }
@@ -245,7 +260,7 @@ RunStatus prepareRun(const std::filesystem::path& enginePath)
     int templateNumber = 0;
     return reportNumberFromPath(path, reportNumber)
       || templateNumberFromPath(path, templateNumber);
-  }))
+  }, fileOperations))
   {
     return RunStatus::PreparationError;
   }
@@ -258,8 +273,20 @@ FinalizeResult finalizeRun(const std::filesystem::path& enginePath,
                            const std::filesystem::path& configuredReportsFolder,
                            const std::filesystem::path& fallbackReportsFolder)
 {
+  return finalizeRun(enginePath,
+                     mainFactionText,
+                     configuredReportsFolder,
+                     fallbackReportsFolder,
+                     LocalEngineFileOperations::native());
+}
+
+FinalizeResult finalizeRun(const std::filesystem::path& enginePath,
+                           const std::wstring& mainFactionText,
+                           const std::filesystem::path& configuredReportsFolder,
+                           const std::filesystem::path& fallbackReportsFolder,
+                           LocalEngineFileOperations::IFileOperations& fileOperations)
+{
   const std::filesystem::path engineFolder = enginePath.parent_path();
-  std::error_code error;
   int mainFaction = 0;
   if (!trim(mainFactionText).empty() && !parsePositiveNumber(trim(mainFactionText), mainFaction))
   {
@@ -269,11 +296,16 @@ FinalizeResult finalizeRun(const std::filesystem::path& enginePath,
   if (mainFaction == 0)
   {
     int smallest = std::numeric_limits<int>::max();
-    for (const auto& entry : std::filesystem::directory_iterator(engineFolder, error))
+    std::vector<LocalEngineFileOperations::DirectoryEntry> entries;
+    if (!fileOperations.listDirectory(engineFolder, entries))
     {
-      if (error) return { RunStatus::ReportReadError, {} };
+      return { RunStatus::ReportReadError, {} };
+    }
+    for (const auto& entry : entries)
+    {
+      if (!entry.isRegularFile) continue;
       int candidate = 0;
-      if (entry.is_regular_file(error) && reportNumberFromPath(entry.path(), candidate) && candidate > 2)
+      if (reportNumberFromPath(entry.path, candidate) && candidate > 2)
       {
         smallest = (std::min)(smallest, candidate);
       }
@@ -283,14 +315,16 @@ FinalizeResult finalizeRun(const std::filesystem::path& enginePath,
   }
 
   const std::filesystem::path sourceReport = engineFolder / (L"report." + std::to_wstring(mainFaction));
-  if (!std::filesystem::is_regular_file(sourceReport, error))
+  bool sourceReportIsRegularFile = false;
+  if (!fileOperations.isRegularFile(sourceReport, sourceReportIsRegularFile) || !sourceReportIsRegularFile)
   {
     return { RunStatus::ReportNotFound, {} };
   }
 
-  std::wifstream reportFile(sourceReport);
-  if (!reportFile.is_open()) return { RunStatus::ReportReadError, {} };
+  std::wstring reportText;
+  if (!fileOperations.readTextFile(sourceReport, reportText)) return { RunStatus::ReportReadError, {} };
 
+  std::wistringstream reportFile(reportText);
   std::wstring line;
   int reportMarkerLine = 0;
   std::wstring dateLine;
@@ -331,12 +365,13 @@ FinalizeResult finalizeRun(const std::filesystem::path& enginePath,
   }
 
   std::filesystem::path reportsFolder = configuredReportsFolder;
-  if (reportsFolder.empty() || !std::filesystem::is_directory(reportsFolder, error))
+  bool reportsFolderIsDirectory = false;
+  if (reportsFolder.empty()
+      || !fileOperations.isDirectory(reportsFolder, reportsFolderIsDirectory)
+      || !reportsFolderIsDirectory)
   {
     reportsFolder = fallbackReportsFolder;
-    error.clear();
-    std::filesystem::create_directories(reportsFolder, error);
-    if (error) return { RunStatus::ReportWriteError, {} };
+    if (!fileOperations.createDirectories(reportsFolder)) return { RunStatus::ReportWriteError, {} };
   }
 
   const std::filesystem::path outputPath = reportsFolder /
@@ -344,16 +379,18 @@ FinalizeResult finalizeRun(const std::filesystem::path& enginePath,
      (year < 100 ? (year < 10 ? L"00" : L"0") : L"") + std::to_wstring(year) + L"_" +
      (month < 10 ? L"0" : L"") + std::to_wstring(month) + L".txt");
 
-  std::ifstream source(sourceReport, std::ios::binary);
-  std::ofstream output(outputPath, std::ios::binary | std::ios::trunc);
-  if (!source.is_open() || !output.is_open()) return { RunStatus::ReportWriteError, {} };
-  output << source.rdbuf() << "\n\n";
+  std::string reportContents;
+  if (!fileOperations.readBinaryFile(sourceReport, reportContents)) return { RunStatus::ReportWriteError, {} };
+  reportContents += "\n\n";
 
   const std::filesystem::path templatePath = engineFolder / (L"template." + std::to_wstring(mainFaction));
-  std::ifstream templateFile(templatePath, std::ios::binary);
-  if (templateFile.is_open()) output << templateFile.rdbuf();
-  if (!output) return { RunStatus::ReportWriteError, {} };
+  std::string templateContents;
+  if (fileOperations.readBinaryFile(templatePath, templateContents))
+  {
+    reportContents += templateContents;
+  }
+  if (!fileOperations.writeBinaryFile(outputPath, reportContents)) return { RunStatus::ReportWriteError, {} };
 
-  return { RunStatus::Success, outputPath, mainFaction, readCurrentTurn(engineFolder) };
+  return { RunStatus::Success, outputPath, mainFaction, readCurrentTurn(engineFolder, fileOperations) };
 }
 }

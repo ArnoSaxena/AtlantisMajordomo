@@ -1,8 +1,8 @@
 #include "Function/LocalEngineSettingsUtils.hpp"
 
+#include "Function/LocalEngineFileOperations.hpp"
 #include "Function/JsonUtils.hpp"
 
-#include <fstream>
 #include <sstream>
 
 namespace LocalEngineSettingsUtils
@@ -14,12 +14,16 @@ std::filesystem::path settingsPath(const std::filesystem::path& enginePath)
 
 bool load(const std::filesystem::path& enginePath, Settings& settings)
 {
-  std::wifstream input(settingsPath(enginePath));
-  if (!input.is_open()) return false;
+  return load(enginePath, settings, LocalEngineFileOperations::native());
+}
 
-  std::wstringstream content;
-  content << input.rdbuf();
-  const std::wstring json = content.str();
+bool load(const std::filesystem::path& enginePath,
+          Settings& settings,
+          LocalEngineFileOperations::IFileOperations& fileOperations)
+{
+  std::wstring json;
+  if (!fileOperations.readTextFile(settingsPath(enginePath), json)) return false;
+
   std::wstring value;
   if (JsonUtils::extractJsonStringField(json, L"factionName", value)) settings.factionName = value;
   if (JsonUtils::extractJsonStringField(json, L"mainFaction", value)) settings.mainFaction = value;
@@ -41,8 +45,14 @@ bool load(const std::filesystem::path& enginePath, Settings& settings)
 
 bool save(const std::filesystem::path& enginePath, const Settings& settings)
 {
-  std::wofstream output(settingsPath(enginePath), std::ios::trunc);
-  if (!output.is_open()) return false;
+  return save(enginePath, settings, LocalEngineFileOperations::native());
+}
+
+bool save(const std::filesystem::path& enginePath,
+          const Settings& settings,
+          LocalEngineFileOperations::IFileOperations& fileOperations)
+{
+  std::wostringstream output;
 
   output << L"{\n"
           << L"  \"factionName\": \"" << JsonUtils::escapeJsonString(settings.factionName) << L"\",\n"
@@ -51,6 +61,6 @@ bool save(const std::filesystem::path& enginePath, const Settings& settings)
           << L"  \"ordersPath\": \"" << JsonUtils::escapeJsonString(settings.ordersPath) << L"\",\n"
           << L"  \"currentTurn\": " << settings.currentTurn << L"\n"
           << L"}\n";
-  return static_cast<bool>(output);
+  return fileOperations.writeTextFile(settingsPath(enginePath), output.str());
 }
 }

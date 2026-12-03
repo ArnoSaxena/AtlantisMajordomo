@@ -22,6 +22,8 @@
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
 #pragma once
 
+#include <cstddef>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,23 @@ class AppData;
 namespace StartupAutoLoadUtils
 {
 
+struct DirectoryEntry
+{
+  std::filesystem::path path;
+  bool isRegularFile { false };
+};
+
+class IFileOperations
+{
+public:
+  virtual ~IFileOperations() = default;
+
+  virtual bool exists(const std::filesystem::path& path) const = 0;
+  virtual bool isDirectory(const std::filesystem::path& path) const = 0;
+  virtual bool isRegularFile(const std::filesystem::path& path) const = 0;
+  virtual std::vector<DirectoryEntry> listDirectory(const std::filesystem::path& path) const = 0;
+};
+
 struct AutoLoadResult
 {
   std::wstring dataFileError;
@@ -38,6 +57,9 @@ struct AutoLoadResult
 };
 
 AutoLoadResult runAutoLoad(AppData& appData, const AppConfig& appConfig);
+AutoLoadResult runAutoLoad(AppData& appData,
+                           const AppConfig& appConfig,
+                           const IFileOperations& fileOperations);
 std::wstring buildReportFolderErrorMessage(const std::vector<std::wstring>& reportLoadErrors,
                                            std::size_t maxEntries);
 

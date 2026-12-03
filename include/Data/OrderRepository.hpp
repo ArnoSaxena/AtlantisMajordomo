@@ -48,8 +48,8 @@ public:
     OrderRepository(OrderRepository&&) = default;
     OrderRepository& operator=(OrderRepository&&) = default;
 
-    void addOrder(int issuingUnitNumber, bool fromNewUnit, int xCoordinate, int yCoordinate, int zCoordinate, std::wstring orderToken, std::wstring fullOrderText);
-    const std::vector<Order> *getOrdersForUnit(int issuingUnitNumber, bool fromNewUnit) const;
+    virtual void addOrder(int issuingUnitNumber, bool fromNewUnit, int xCoordinate, int yCoordinate, int zCoordinate, std::wstring orderToken, std::wstring fullOrderText);
+    virtual const std::vector<Order> *getOrdersForUnit(int issuingUnitNumber, bool fromNewUnit) const;
     /**
      * @brief Borrows matching orders without copying or slicing their dynamic types.
      * References remain valid until the stored orders are modified or cleared.
@@ -58,6 +58,7 @@ public:
         int issuingUnitNumber, bool fromNewUnit) const;
     const std::vector<Order> &getOrdersForRegion(int xCoordinate, int yCoordinate, int zCoordinate) const;
     bool removeOrdersForUnit(int issuingUnitNumber, bool fromNewUnit);
+    bool removeNewUnitOrdersAtCoordinates(int issuingUnitNumber, int xCoordinate, int yCoordinate, int zCoordinate);
     virtual void clear();
 
 private:  

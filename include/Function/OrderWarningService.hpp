@@ -34,5 +34,6 @@ bool tryParseProduceOrderForWarning(const std::wstring& orderLine,
 class OrderWarningService
 {
 public:
+  // Includes current-turn FORM number collisions per region on each origin unit.
   static void runForMainFaction(AppData& appData);
 };

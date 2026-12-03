@@ -58,7 +58,7 @@ public:
   virtual const std::wstring& getStructureType() const;
   virtual const std::wstring& getStructureName() const;
   virtual bool isClosed() const;
-  bool isFlying() const;
+  virtual bool isFlying() const;
   virtual int getOwnerUnitId() const;
   virtual const std::map<std::wstring, int>& getFleetItems() const;
   const std::map<std::wstring, int>& getFleetItemsAfterOrders() const;

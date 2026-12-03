@@ -26,11 +26,58 @@
 #include "Data/Faction.hpp"
 #include "Data/Commands.hpp"
 #include "Data/Region.hpp"
+#include "Data/Skill.hpp"
 #include "Data/Structure.hpp"
 #include "Data/Unit.hpp"
 #include "Data/UnitNew.hpp"
 #include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
+
+namespace
+{
+void applyCombatMagicSkillOrders(AppData& appData, Unit& unit)
+{
+  unit.resetCombatMagicSkillAfterOrders();
+
+  for (const std::wstring& orderLine :
+       OrderParsingUtils::filterOrdersIgnoringFormBlocks(unit.getOrders()))
+  {
+    std::wstring skillOperand;
+    if (!OrderParsingUtils::tryParseCombatOrder(orderLine, skillOperand))
+    {
+      continue;
+    }
+
+    const std::wstring skillToken = StringUtils::normalizeToken(skillOperand);
+    if (skillToken.empty())
+    {
+      continue;
+    }
+
+    const Skill* skill = appData.skillRepository().findByIdentifier(skillToken);
+    if (!skill || !skill->isMagic())
+    {
+      continue;
+    }
+
+    bool unitKnowsSkill = false;
+    for (const auto& [unitSkillToken, days] : unit.getSkills())
+    {
+      if (days > 0 && StringUtils::normalizeToken(unitSkillToken) == skillToken)
+      {
+        unitKnowsSkill = true;
+        break;
+      }
+    }
+    if (!unitKnowsSkill)
+    {
+      continue;
+    }
+
+    unit.setCombatMagicSkillAfterOrders(skill->getIdentifierToken());
+  }
+}
+}
 
 int CommandSimulationService::calculateMainFactionUnclaimedSilverAfterCommands(const AppData& appData)
 {
@@ -218,6 +265,7 @@ void CommandSimulationService::recalculateAfterOrdersValues(AppData& appData)
       continue;
     }
 
+    applyCombatMagicSkillOrders(appData, *unit);
     unit->setUnitNameAfterOrders(Commands::calculateAfterCommandUnitNameForUnit(appData, *unit));
     unit->setItemsAfterOrders(Commands::calculateAfterCommandItemCountsForUnit(appData, *unit));
     unit->setSkillsAfterOrders(Commands::calculateAfterCommandSkillDaysForUnit(appData, *unit));

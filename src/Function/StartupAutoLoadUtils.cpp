@@ -33,7 +33,49 @@
 namespace StartupAutoLoadUtils
 {
 
+namespace
+{
+
+class NativeFileOperations : public IFileOperations
+{
+public:
+  bool exists(const std::filesystem::path& path) const override
+  {
+    return std::filesystem::exists(path);
+  }
+
+  bool isDirectory(const std::filesystem::path& path) const override
+  {
+    return std::filesystem::is_directory(path);
+  }
+
+  bool isRegularFile(const std::filesystem::path& path) const override
+  {
+    return std::filesystem::is_regular_file(path);
+  }
+
+  std::vector<DirectoryEntry> listDirectory(const std::filesystem::path& path) const override
+  {
+    std::vector<DirectoryEntry> entries;
+    for (const auto& entry : std::filesystem::directory_iterator(path))
+    {
+      entries.push_back({ entry.path(), entry.is_regular_file() });
+    }
+    return entries;
+  }
+};
+
+} // namespace
+
 AutoLoadResult runAutoLoad(AppData& appData, const AppConfig& appConfig)
+{
+  static NativeFileOperations fileOperations;
+  return runAutoLoad(appData, appConfig, fileOperations);
+}
+
+AutoLoadResult runAutoLoad(AppData& appData,
+                           const AppConfig& appConfig,
+                           const IFileOperations& fileOperations)
 {
   AutoLoadResult result {};
 
@@ -41,7 +83,7 @@ AutoLoadResult runAutoLoad(AppData& appData, const AppConfig& appConfig)
   if (!configuredDataFile.empty())
   {
     std::filesystem::path dataPath(configuredDataFile);
-    if (std::filesystem::exists(dataPath) && std::filesystem::is_regular_file(dataPath))
+    if (fileOperations.exists(dataPath) && fileOperations.isRegularFile(dataPath))
     {
       auto& reportRepo = appData.reportRepository();
       if (!reportRepo.addFromFile(configuredDataFile,
@@ -73,28 +115,28 @@ AutoLoadResult runAutoLoad(AppData& appData, const AppConfig& appConfig)
   }
 
   std::filesystem::path reportFolderPath(configuredReportFolder);
-  if (!std::filesystem::exists(reportFolderPath) || !std::filesystem::is_directory(reportFolderPath))
+  if (!fileOperations.exists(reportFolderPath) || !fileOperations.isDirectory(reportFolderPath))
   {
     return result;
   }
 
   auto& reportRepo = appData.reportRepository();
   const std::array<std::wstring, 4> allowedExtensions = { L".rep", L".txt", L".html", L".htm" };
-  for (const auto& entry : std::filesystem::directory_iterator(reportFolderPath))
+  for (const DirectoryEntry& entry : fileOperations.listDirectory(reportFolderPath))
   {
-    if (!entry.is_regular_file())
+    if (!entry.isRegularFile)
     {
       continue;
     }
 
-    std::wstring extension = entry.path().extension().wstring();
+    std::wstring extension = entry.path.extension().wstring();
     std::transform(extension.begin(), extension.end(), extension.begin(), std::towlower);
     if (std::find(allowedExtensions.begin(), allowedExtensions.end(), extension) == allowedExtensions.end())
     {
       continue;
     }
 
-    if (!reportRepo.addFromFile(entry.path().wstring(),
+    if (!reportRepo.addFromFile(entry.path.wstring(),
                                 appData.factionRepository(),
                                 appData.regionRepository(),
                                 appData.unitRepository(),
@@ -111,7 +153,7 @@ AutoLoadResult runAutoLoad(AppData& appData, const AppConfig& appConfig)
                                 appData.getMagicSkillTriggerPhrases(),
                                 true))
     {
-      result.reportLoadErrors.push_back(entry.path().filename().wstring() + L": " + reportRepo.getLastError());
+      result.reportLoadErrors.push_back(entry.path.filename().wstring() + L": " + reportRepo.getLastError());
     }
   }
 

@@ -159,6 +159,21 @@ TEST_CASE_METHOD(OrderRepositoryFixture, "OrderRepository removeOrdersForUnit re
   CHECK_FALSE(removed);
 }
 
+TEST_CASE_METHOD(OrderRepositoryFixture, "OrderRepository removes formed-unit orders only at the requested coordinates", "[OrderRepository]")
+{
+  repository.addOrder(42, true, 1, 2, 3, L"WORK", L"WORK");
+  repository.addOrder(42, true, 4, 5, 6, L"STUDY", L"STUDY COMB");
+  repository.addOrder(42, false, 1, 2, 3, L"MOVE", L"MOVE N");
+
+  CHECK(repository.removeNewUnitOrdersAtCoordinates(42, 1, 2, 3));
+  const auto newOrders = repository.getOrderReferencesForUnit(42, true);
+  const auto regularOrders = repository.getOrderReferencesForUnit(42, false);
+  REQUIRE(newOrders.size() == 1);
+  REQUIRE(regularOrders.size() == 1);
+  CHECK(newOrders.at(0).get().getFullOrderText() == L"STUDY COMB");
+  CHECK(regularOrders.at(0).get().getFullOrderText() == L"MOVE N");
+}
+
 TEST_CASE_METHOD(OrderRepositoryFixture, "OrderRepository clear removes all orders", "[OrderRepository]")
 {
   repository.addOrder(1, false, 1, 2, 3, L"GIVE", L"GIVE 50 100 silver");

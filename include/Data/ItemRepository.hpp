@@ -64,7 +64,7 @@ public:
   virtual Item* findByIdentifierToken(const std::wstring& identifierToken);
   virtual const Item* findByIdentifierToken(const std::wstring& identifierToken) const;
 
-  const Item* findByItemName(const std::wstring& itemName) const;
+  virtual const Item* findByItemName(const std::wstring& itemName) const;
 
   /**
   * @brief Resolves a race name (possibly plural, e.g. "gnolls", "lizardmen") or
@@ -87,7 +87,7 @@ public:
 
   const std::wstring& getLastError() const;
 
-  int calculateTotalWeight(const std::map<std::wstring, int>& itemCounts) const;
+  virtual int calculateTotalWeight(const std::map<std::wstring, int>& itemCounts) const;
   virtual int calculateManItemCount(const std::map<std::wstring, int>& itemCounts) const;
 
 private:

@@ -53,6 +53,8 @@ mirror the area under test.
 structure information. CSV inputs and flying-flag decisions remain separate
 scenarios. One clear scenario checks dispatch to all repositories; another
 checks preservation of configured settings. Cases are tagged `[AppData]`.
+Tax-per-person validation rejects zero and negative amounts without changing
+the previously configured value.
 The production singleton still creates and uses real repositories.
 
 `Data/BattleTests.cpp` covers identifier word ordering, zero-padding, unsigned
@@ -92,6 +94,13 @@ previous configuration; simulation tests use fresh local mocks, never the
 production singleton. Related outcomes such as income and regional-pool depletion,
 study cost and training, or claim totals and issuer deduplication are checked
 together.
+
+TAX simulation uses the positive integer `taxPerMan` configuration entry
+(default `50` silver per person). Both UIs apply it at startup. Tests cover
+custom rates and regional-pool capping without capacity multiplication overflow.
+Missing configuration entries are added with the default on load; invalid
+amounts are reported as configuration errors. Edit the entry in
+`atlantis_majordomo.config.json` next to the executable and restart to apply it.
 
 Commands borrows order references through
 `OrderRepository::getOrderReferencesForUnit`, so mocked orders are not copied
@@ -250,6 +259,88 @@ month's name and number, invalid numeric boundaries, fallback behavior,
 case/whitespace handling, rejected inputs, and unchanged output on failure.
 Each scenario is an independently reported case tagged `[MonthUtils]`.
 
+`Function/OrderChecksUtilsTests.cpp` covers order-check callback sequencing,
+selected-unit refresh behavior, and previous/next warning navigation across
+regular and new units. Cases are tagged `[OrderChecksUtils]`.
+
+`Function/OrderItemTokenUtilsTests.cpp` covers item token resolution,
+unit-reference consumption, and item tokens collected from supported orders.
+Cases use mock repositories and are tagged `[OrderItemTokenUtils]`.
+
+`Function/LocalEngineUtilsTests.cpp` covers local-engine settings persistence
+and run preparation/finalization through an in-memory mock of
+`LocalEngineFileOperations::IFileOperations`, including report selection,
+turn updates, and write failures.
+
+`Function/MainFactionExportUtilsTests.cpp` covers export-context validation,
+next-period calculation, error messages, and suggested filename month padding.
+Cases are tagged `[MainFactionExportUtils]`.
+
+`Function/RegionDetailsUtilsTests.cpp` covers region summary text and the
+resource, for-sale, and wanted rows, including after-order values and fallbacks.
+Cases are tagged `[RegionDetailsUtils]`.
+
+`Function/SkillFormattingUtilsTests.cpp` covers skill and prerequisite
+formatting, prerequisite parsing, and skill-description content using a mock
+skill repository. Cases are tagged `[SkillFormattingUtils]`.
+
+`Function/StartupAutoLoadUtilsTests.cpp` covers configured data-file loading,
+report-folder filtering and failures, and report-folder error-message limits.
+It uses mock filesystem operations and a mock report repository; cases are
+tagged `[StartupAutoLoadUtils]`.
+
+`Function/StringUtilsTests.cpp` covers string normalization, splitting and
+joining, numeric and RGB parsing, line-ending conversion, map serialization,
+and faction-label formatting. Cases are tagged `[StringUtils]`.
+
+`Function/TabRefreshUtilsTests.cpp` verifies the shared tab-refresh callback
+order, final callback placement, and skipping of unset callbacks. Cases are
+tagged `[TabRefreshUtils]`.
+
+`Function/TradeTaxUtilsTests.cpp` covers tax-row calculation and severity,
+current-period and faction filtering, produced-resource resolution, and FORM
+orders for new units. Tax Report text covers guarding factions, people with
+TAX orders, and regular/NEW unit numbers. Structured report rows provide men,
+unit number/name, faction number/name, and coordinate-aware navigation targets.
+The summary stays separate from the unit table; double-clicking a row closes the
+popup before selecting the corresponding map unit in both UIs. Popup columns
+fit their headers and contents; the window fits the column widths up to the
+screen's available width and initially has a height of 264 pixels. Oversized
+tables retain horizontal scrolling. Regional taxes display without a currency
+suffix; the configured tax-per-man amount is shown separately. Additional taxers
+needed are the rounded-up maximum minus current taxers, clamped to zero; a
+remaining requirement of 0.1 person displays as 1. Configured tax rates
+determine maximum and potential taxers and tax-row severity. Repository collaborators are mocked; cases are tagged
+`[TradeTaxUtils]`.
+
+Trade/Tax's Tax mode keeps its existing region list in the left half and shows
+the selected region's shared tax summary and taxing-unit table in the right half.
+Selecting another tax row updates the report; refreshing retains the selected
+region if it remains listed. Double-clicking a taxing unit switches to Map and
+focuses that unit, including region-local NEW units. Resources mode retains its
+existing full-width view. These UI interactions require manual verification.
+
+`Function/UnitCapacityUtilsTests.cpp` covers inventory-derived unit capacity,
+ship fleet capacity, projected ship loading, and owner sailing contribution.
+Repository collaborators are mocked; cases are tagged `[UnitCapacityUtils]`.
+
+`Function/UnitSearchUtilsTests.cpp` covers unit-number parsing and search
+statuses, plus regular/new-unit selection contexts and region lookup behavior.
+Repository collaborators are mocked; cases are tagged `[UnitSearchUtils]`.
+
+`Function/UnitsListSortUtilsTests.cpp` covers numeric-aware, case-insensitive
+cell comparisons and empty-value placement in both sort directions. Cases are
+tagged `[UnitsListSortUtils]`.
+
+`GUI/UiProfilePolicyTests.cpp` covers automatic profile selection at display
+size and DPI boundaries, including compact-profile precedence and explicit
+profile overrides. It also checks the UI and map-hex scale tiers. Cases are
+tagged `[UiProfilePolicy]`.
+
+`GUI/MapLayoutPolicyTests.cpp` checks when the map may mirror right-edge
+regions into left padding, including the single-column case. Cases are tagged
+`[MapLayoutPolicy]`.
+
 ## Visual Studio versions
 
 The script reads `cmake_build_generator.txt` from your user home directory,
@@ -274,6 +365,59 @@ function behavior; they do not require Visual Studio or download dependencies:
 python -m unittest discover -s tests -p test_build_multi.py -v
 ```
 
-To add tests, add a Catch2 source file to the `AtlantisMajordomoTests` target
-in the root CMake file. The target includes the common application sources
-but not the GUI or application entry point.
+## Catch2 expression decomposer limitations
+
+Catch2's expression decomposer has known limitations that can cause compilation errors:
+
+**Problematic patterns:**
+- Array subscript operators in assertions: `CHECK(array[0].x == value)` or `CHECK(array[0].x < array[1].x)`
+- Chained comparison operators: `CHECK(a < b < c)` 
+- Complex boolean expressions: `CHECK(a.x != b.x || a.y != b.y)`
+- Comparisons with complex indexing patterns
+
+**Error message:**
+```
+error C2338: static_assert failed: 'chained comparisons are not supported inside assertions, 
+wrap the expression inside parentheses, or decompose it'
+```
+
+**Workaround:**
+Extract values into local variables before assertions:
+
+```cpp
+// WRONG - causes decomposer errors
+TEST_CASE("example")
+{
+  const auto path = getPath();
+  CHECK(path[0].x == 10);
+  CHECK(path[0].x < path[1].x);
+}
+
+// CORRECT - decomposer handles simple comparisons
+TEST_CASE("example")
+{
+  const auto path = getPath();
+  const auto p0_x = path[0].x;
+  const auto p0_y = path[0].y;
+  const auto p1_x = path[1].x;
+  CHECK(p0_x == 10);
+  CHECK(p0_x < p1_x);  // Simple variable comparison is fine
+}
+
+// For boolean expressions, use logical variables
+// WRONG
+CHECK(endpoint.x != 0 || endpoint.y != 0);
+
+// CORRECT
+const bool notAtOrigin = endpoint.x != 0 || endpoint.y != 0;
+CHECK(notAtOrigin);
+```
+
+**Prevention:**
+- Avoid complex expressions with operators inside CHECK/REQUIRE macros
+- Extract computed values or object members into local variables first
+- Use simple, direct comparisons in assertions (variable to constant or variable to variable)
+- When combining conditions with AND/OR, extract the boolean result into a named variable
+
+This pattern was encountered in MapUtilsTests.cpp when testing hexagon polygon vertices and geometric comparisons.
+

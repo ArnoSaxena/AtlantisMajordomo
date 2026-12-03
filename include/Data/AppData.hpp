@@ -126,6 +126,9 @@ public:
   virtual bool getLeaderMages() const;
   virtual void setLeaderMages(bool leaderMages);
 
+  virtual int getTaxPerMan() const;
+  virtual void setTaxPerMan(int taxPerMan);
+
   std::vector<std::wstring> getFlyingShipTypeTokens() const;
   std::vector<std::wstring> getMagicSkillTriggerPhrases() const;
   virtual void refreshStructureDerivedFlags();
@@ -151,4 +154,5 @@ private:
   std::wstring magicSkillTriggersCsv_;
   bool onlyLeaderCanTeach_ { false };
   bool leaderMages_ { true };
+  int taxPerMan_ { 50 };
 };

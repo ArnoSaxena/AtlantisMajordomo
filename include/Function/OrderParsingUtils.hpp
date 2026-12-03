@@ -67,6 +67,7 @@ bool tokenizeOrderLine(const std::wstring& line,
                        std::vector<bool>& tokenWasQuoted);
 
 bool tryExtractOrderKeywordUpper(const std::wstring& orderLine, std::wstring& keyword);
+bool tryParseCombatOrder(const std::wstring& orderLine, std::wstring& skillOperand);
 bool isMonthLongOrderLine(const std::wstring& orderLine);
 std::wstring findMonthLongOrderText(const std::vector<std::wstring>& orders);
 

@@ -56,6 +56,8 @@ namespace StringUtils
     std::wstring trimBom(std::wstring value);
     // Trims leading and trailing whitespace.
     std::wstring trimWhitespace(const std::wstring& value);
+    // Trims leading and trailing space, tab, or carriage return; used after std::getline() to clean remnants of CRLF line endings.
+    std::wstring trimSpaceTabOrCR(const std::wstring& value);
     // Splits a comma-separated string into trimmed tokens.
     std::vector<std::wstring> splitByComma(const std::wstring& text);
     // Joins lines with the given separator (default CRLF).

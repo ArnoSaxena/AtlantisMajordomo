@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,6 +82,22 @@ TEST_CASE_METHOD(AppDataFixture, "AppData lowercases flying ship tokens", "[AppD
   data.setFlyingShipsCsv(L"Cloud GALLEY");
   const std::vector<std::wstring> expected { L"cloud galley" };
   CHECK(data.getFlyingShipTypeTokens() == expected);
+}
+
+TEST_CASE_METHOD(AppDataFixture, "AppData rejects zero tax per man without changing the configured amount", "[AppData]")
+{
+  data.setTaxPerMan(75);
+
+  CHECK_THROWS_AS(data.setTaxPerMan(0), std::invalid_argument);
+  CHECK(data.getTaxPerMan() == 75);
+}
+
+TEST_CASE_METHOD(AppDataFixture, "AppData rejects negative tax per man without changing the configured amount", "[AppData]")
+{
+  data.setTaxPerMan(75);
+
+  CHECK_THROWS_AS(data.setTaxPerMan(-1), std::invalid_argument);
+  CHECK(data.getTaxPerMan() == 75);
 }
 
 TEST_CASE_METHOD(AppDataFixture, "AppData trims flying ship tokens", "[AppData]")
@@ -188,12 +205,14 @@ TEST_CASE_METHOD(AppDataFixture, "AppData clear preserves configured settings", 
   data.setMagicSkillTriggersCsv(L"a mage");
   data.setOnlyLeaderCanTeach(true);
   data.setLeaderMages(false);
+  data.setTaxPerMan(75);
   data.clear();
   CHECK(data.getShipStructureIdThreshold() == 250);
   CHECK(data.getFlyingShipsCsv() == L"galley");
   CHECK(data.getMagicSkillTriggersCsv() == L"a mage");
   CHECK(data.getOnlyLeaderCanTeach());
   CHECK_FALSE(data.getLeaderMages());
+  CHECK(data.getTaxPerMan() == 75);
 }
 
 TEST_CASE_METHOD(AppDataFixture, "AppData can set and get ship structure ID threshold", "[AppData]")

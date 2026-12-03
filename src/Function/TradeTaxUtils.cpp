@@ -1,4 +1,4 @@
-/* 
+﻿/* 
  * Copyright (C) 2026 Arno Saxena
  *
  * Atlantis Majordomo
@@ -23,12 +23,13 @@
 #include "Function/TradeTaxUtils.hpp"
 
 #include "Data/AppData.hpp"
+#include "Data/Faction.hpp"
 #include "Data/Item.hpp"
 #include "Data/Region.hpp"
 #include "Data/Report.hpp"
 #include "Data/Unit.hpp"
 #include "Data/UnitNew.hpp"
-#include "Function/CoordinateFormattingUtils.hpp"
+#include "Function/MapUtils.hpp"
 #include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 
@@ -36,6 +37,7 @@
 #include <cstddef>
 #include <map>
 #include <set>
+#include <sstream>
 
 namespace
 {
@@ -274,26 +276,26 @@ void collectOrders(const AppData& appData,
   }
 }
 
-TradeTaxUtils::RowSeverity taxSeverity(int untaxed)
+TradeTaxUtils::RowSeverity taxSeverity(int untaxed, int taxPerMan)
 {
   if (untaxed <= 0)
   {
     return TradeTaxUtils::RowSeverity::Green;
   }
-  if (untaxed < 50)
+  if (untaxed < taxPerMan)
   {
     return TradeTaxUtils::RowSeverity::Yellow;
   }
   return TradeTaxUtils::RowSeverity::Red;
 }
 
-int potentialTaxers(int untaxed)
+int potentialTaxers(int untaxed, int taxPerMan)
 {
   if (untaxed <= 0)
   {
     return 0;
   }
-  return (untaxed + 49) / 50;
+  return untaxed / taxPerMan + (untaxed % taxPerMan != 0 ? 1 : 0);
 }
 
 int resolveResourceAmount(const std::map<std::wstring, int>& resources,
@@ -318,6 +320,132 @@ int resolveResourceAmount(const std::map<std::wstring, int>& resources,
 
 namespace TradeTaxUtils
 {
+TaxReport buildTaxReport(const AppData& appData, const Region& region)
+{
+  int latestMonth = 0;
+  int latestYear = 0;
+  const bool hasLatestPeriod = latestReportPeriod(appData, latestMonth, latestYear);
+  const int mainFactionNumber = resolveMainFactionNumber(appData);
+  const auto isInRegion = [&region, hasLatestPeriod, latestMonth, latestYear](const auto& unit)
+  {
+    return unit.getXCoordinate() == region.getXCoordinate() &&
+           unit.getYCoordinate() == region.getYCoordinate() &&
+           unit.getZCoordinate() == region.getZCoordinate() &&
+           isCurrentPeriod(unit.getMonth(), unit.getYear(), hasLatestPeriod, latestMonth, latestYear);
+  };
+  const auto hasTaxOrder = [](const std::vector<std::wstring>& orders)
+  {
+    return std::any_of(orders.begin(), orders.end(), [](const std::wstring& order)
+    {
+      return extractKeywordUpper(order) == L"TAX";
+    });
+  };
+
+  std::set<int> guardingFactions;
+  TaxReport report;
+  long long currentTaxers = 0;
+  const auto addTaxingUnit = [&](const auto& unit, bool isNewUnit, int factionNumber)
+  {
+    const int men = std::max(0, appData.itemRepository().calculateManItemCount(unit.getItemsAfterOrders()));
+    currentTaxers += men;
+    const Faction* faction = appData.factionRepository().findByNumber(factionNumber);
+    report.taxingUnits.push_back(TaxingUnitRow{
+      men,
+      { unit.getUnitNumber(), isNewUnit, unit.getXCoordinate(), unit.getYCoordinate(), unit.getZCoordinate() },
+      unit.getUnitName(),
+      factionNumber,
+      faction ? faction->getName() : L"Unknown"
+    });
+  };
+
+  const auto& units = appData.unitRepository();
+  for (std::size_t index = 0; index < units.size(); ++index)
+  {
+    const Unit& unit = units.at(index);
+    if (!isInRegion(unit))
+    {
+      continue;
+    }
+    if (unit.isOnGuard() && unit.getFactionNumber() > 0)
+    {
+      guardingFactions.insert(unit.getFactionNumber());
+    }
+    if (mainFactionNumber > 0 && unit.getFactionNumber() == mainFactionNumber &&
+        hasTaxOrder(OrderParsingUtils::filterOrdersIgnoringFormBlocks(unit.getOrders())))
+    {
+      addTaxingUnit(unit, false, unit.getFactionNumber());
+    }
+  }
+
+  const auto& newUnits = appData.unitNewRepository();
+  for (std::size_t index = 0; index < newUnits.size(); ++index)
+  {
+    const UnitNew& unit = newUnits.at(index);
+    if (!isInRegion(unit) || mainFactionNumber <= 0)
+    {
+      continue;
+    }
+    const Unit* origin = units.findByNumber(unit.getOriginUnit());
+    if (!origin ||
+        !isCurrentPeriod(origin->getMonth(), origin->getYear(), hasLatestPeriod, latestMonth, latestYear))
+    {
+      continue;
+    }
+    const int factionNumber = unit.getFactionNumber() > 0 ? unit.getFactionNumber() : origin->getFactionNumber();
+    if (factionNumber == mainFactionNumber &&
+        hasTaxOrder(OrderParsingUtils::extractFormNewUnitBlock(origin->getOrders(), unit.getUnitNumber())))
+    {
+      addTaxingUnit(unit, true, factionNumber);
+    }
+  }
+
+  const int taxPerMan = appData.getTaxPerMan();
+  const int maximumTaxers = potentialTaxers(region.getTaxableIncome(), taxPerMan);
+  const long long additionalTaxers = std::max(0LL, static_cast<long long>(maximumTaxers) - currentTaxers);
+  std::wostringstream text;
+  text << L"Guarding faction: ";
+  if (guardingFactions.empty())
+  {
+    text << L"none";
+  }
+  else
+  {
+    bool first = true;
+    for (int faction : guardingFactions)
+    {
+      text << (first ? L"" : L", ") << faction;
+      first = false;
+    }
+  }
+  text << L"\r\nRegion taxes: " << region.getTaxableIncome()
+       << L"\r\nTax per man: " << taxPerMan
+       << L"\r\nCurrent taxers: " << currentTaxers
+       << L"\r\nMaximum possible taxers: " << maximumTaxers
+       << L"\r\nAdditional taxers needed: " << additionalTaxers;
+  report.summaryText = text.str();
+  return report;
+}
+
+std::wstring buildTaxReportText(const AppData& appData, const Region& region)
+{
+  const TaxReport report = buildTaxReport(appData, region);
+  std::wstring text = report.summaryText + L"\r\n\r\nTaxing units:";
+  if (report.taxingUnits.empty())
+  {
+    text += L"\r\nnone";
+  }
+  for (const TaxingUnitRow& row : report.taxingUnits)
+  {
+    text += L"\r\n";
+    if (row.target.isNewUnit)
+    {
+      text += L"NEW ";
+    }
+    text += std::to_wstring(row.target.unitNumber);
+  }
+  return text;
+}
+
 std::vector<TaxRow> buildTaxRows(const AppData& appData)
 {
   const int mainFactionNumber = resolveMainFactionNumber(appData);
@@ -345,11 +473,11 @@ std::vector<TaxRow> buildTaxRows(const AppData& appData)
 
     const int untaxed = region->getTaxableIncomeAfterOrders();
     rows.push_back(TaxRow{
-      CoordinateFormattingUtils::formatCoordinates(key.x, key.y, key.z),
+      MapUtils::formatCoordinates(key.x, key.y, key.z),
       region->getTaxableIncome(),
       untaxed,
-      potentialTaxers(untaxed),
-      taxSeverity(untaxed)
+      potentialTaxers(untaxed, appData.getTaxPerMan()),
+      taxSeverity(untaxed, appData.getTaxPerMan())
     });
   }
 
@@ -406,7 +534,7 @@ std::vector<ResourceRow> buildResourceRows(const AppData& appData)
       const int maxAmount = resolveResourceAmount(region->getResources(), normalizedToken, 0);
       const int afterCommandsAmount = resolveResourceAmount(region->getResourcesAfterOrders(), resourceToken, 0);
       rows.push_back(ResourceRow{
-        CoordinateFormattingUtils::formatCoordinates(key.x, key.y, key.z),
+        MapUtils::formatCoordinates(key.x, key.y, key.z),
         resourceToken,
         maxAmount,
         afterCommandsAmount,
@@ -420,3 +548,4 @@ std::vector<ResourceRow> buildResourceRows(const AppData& appData)
   return rows;
 }
 }
+

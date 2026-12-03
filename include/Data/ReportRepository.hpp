@@ -56,7 +56,7 @@ public:
   ReportRepository(ReportRepository&&) = default;
   ReportRepository& operator=(ReportRepository&&) = default;
 
-  bool addFromFile(const std::wstring& filePath,
+  virtual bool addFromFile(const std::wstring& filePath,
                   FactionRepository& factionRepository,
                   RegionRepository& regionRepository,
                   UnitRepository& unitRepository,
@@ -76,8 +76,8 @@ public:
 
   virtual void clear();
 
-  std::size_t size() const;
-  const Report& at(std::size_t index) const;
+  virtual std::size_t size() const;
+  virtual const Report& at(std::size_t index) const;
 
   /**
   * @brief Gets the latest valid report period in the repository.
@@ -88,7 +88,7 @@ public:
   virtual bool getLatestPeriod(int& month, int& year) const;
   virtual void setLatestPeriod(int month, int year);
 
-  const std::wstring& getLastError() const;
+  virtual const std::wstring& getLastError() const;
 
 private:
   std::vector<Report> reports_;

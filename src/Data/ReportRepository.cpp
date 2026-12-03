@@ -368,7 +368,12 @@ bool ReportRepository::addFromFile(const std::wstring& filePath,
 
   if (shouldRebuildUnitNewEntries)
   {
-    OrderBusinessLogic::rebuildUnitNewRepositoryFromOrders(unitRepository, unitNewRepository, month, year);
+    if (!OrderBusinessLogic::rebuildUnitNewRepositoryFromOrders(unitRepository, unitNewRepository, month, year))
+    {
+      lastError_ = unitNewRepository.getLastError();
+      unitNewRepository.clear();
+      return false;
+    }
   }
 
   reports_.push_back(std::move(report));

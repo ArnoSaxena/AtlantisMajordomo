@@ -1,4 +1,4 @@
-/* 
+﻿/* 
  * Copyright (C) 2026 Arno Saxena
  *
  * Atlantis Majordomo
@@ -23,7 +23,7 @@
 #include "Function/BattleFormattingUtils.hpp"
 
 #include "Data/Battle.hpp"
-#include "Function/CoordinateUtils.hpp"
+#include "Function/MapUtils.hpp"
 
 #include <sstream>
 #include <string>
@@ -92,7 +92,7 @@ std::wstring formatPeriod(int month, int year)
 
 std::wstring formatBattleCoordinates(const Battle& battle)
 {
-  return CoordinateFormattingUtils::formatCoordinates(
+  return MapUtils::formatCoordinates(
     battle.getRegionXCoordinate(),
     battle.getRegionYCoordinate(),
     battle.getRegionZCoordinate()
@@ -120,3 +120,4 @@ std::wstring formatSummary(const Battle& battle)
 }
 
 } // namespace BattleFormattingUtils
+

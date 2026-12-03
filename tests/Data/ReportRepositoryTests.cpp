@@ -20,7 +20,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -254,6 +259,57 @@ struct ReportRepositoryFullFixture
 
   std::vector<std::wstring> emptyShipTokens;
   std::vector<std::wstring> emptyMagicTokens;
+
+  bool importReport(const std::wstring& path, int shipStructureIdThreshold)
+  {
+    return reportRepository.addFromFile(
+      path,
+      factionRepository,
+      regionRepository,
+      unitRepository,
+      unitNewRepository,
+      battleRepository,
+      eventRepository,
+      itemRepository,
+      skillRepository,
+      structureRepository,
+      structInfoRepository,
+      orderRepository,
+      shipStructureIdThreshold,
+      emptyShipTokens,
+      emptyMagicTokens);
+  }
+};
+
+struct TemporaryReportFile
+{
+  std::filesystem::path filePath;
+
+  TemporaryReportFile(const std::wstring& prefix, const std::string& contents)
+  {
+    filePath = std::filesystem::temp_directory_path() /
+      (prefix + std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()) + L".rep");
+    std::ofstream output(filePath, std::ios::binary);
+    if (!output.is_open())
+    {
+      throw std::runtime_error("Unable to create temporary report");
+    }
+
+    output << contents;
+    output.close();
+    if (!output)
+    {
+      std::error_code error;
+      std::filesystem::remove(filePath, error);
+      throw std::runtime_error("Unable to write temporary report");
+    }
+  }
+
+  ~TemporaryReportFile()
+  {
+    std::error_code error;
+    std::filesystem::remove(filePath, error);
+  }
 };
 }
 
@@ -339,6 +395,148 @@ TEST_CASE_METHOD(ReportRepositoryFullFixture, "ReportRepository addFromFile pars
   CHECK((report.getMonth() <= 12));
   CHECK(report.getYear() > 0);
   CHECK(report.hasContent());
+}
+
+TEST_CASE_METHOD(ReportRepositoryFullFixture, "ReportRepository parses a wrapped combat spell token from a unit entry", "[ReportRepository]")
+{
+  const std::string testFilePath = TestUtils::getTestDataPath("report_17_003.rep");
+  REQUIRE_FALSE(testFilePath.empty());
+
+  std::ifstream input(testFilePath, std::ios::binary);
+  REQUIRE(input.is_open());
+  std::ostringstream contentBuffer;
+  contentBuffer << input.rdbuf();
+  std::string reportContent = contentBuffer.str();
+
+  const std::string original = "earth lore [EART] 1 (30). Can Study:";
+  const std::string replacement =
+    "earth lore [EART] 1 (30), fire [FIRE] 1 (30). Combat spell: fire\n  [FIRE]. Can Study:";
+  const std::size_t insertionPoint = reportContent.find(original);
+  REQUIRE(insertionPoint != std::string::npos);
+  reportContent.replace(insertionPoint, original.size(), replacement);
+
+  const std::filesystem::path temporaryReport = std::filesystem::temp_directory_path() /
+    (L"AtlantisMajordomoCombatSpell_" +
+     std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()) + L".rep");
+  struct TemporaryReportCleanup
+  {
+    std::filesystem::path path;
+    ~TemporaryReportCleanup()
+    {
+      std::error_code error;
+      std::filesystem::remove(path, error);
+    }
+  } cleanup { temporaryReport };
+
+  std::ofstream output(temporaryReport, std::ios::binary);
+  REQUIRE(output.is_open());
+  output << reportContent;
+  output.close();
+
+  REQUIRE(reportRepository.addFromFile(
+    temporaryReport.wstring(),
+    factionRepository,
+    regionRepository,
+    unitRepository,
+    unitNewRepository,
+    battleRepository,
+    eventRepository,
+    itemRepository,
+    skillRepository,
+    structureRepository,
+    structInfoRepository,
+    orderRepository,
+    0,
+    emptyShipTokens,
+    emptyMagicTokens));
+
+  const Unit* parsedUnit = unitRepository.findByNumber(83);
+  REQUIRE(parsedUnit != nullptr);
+  CHECK(parsedUnit->getCombatMagicSkill() == L"FIRE");
+}
+
+TEST_CASE_METHOD(ReportRepositoryFullFixture,
+                 "ReportRepository removes an older structure missing from a later report region",
+                 "[ReportRepository]")
+{
+  const std::string earlierReportPath = TestUtils::getTestDataPath("report_17_003.rep");
+  const std::string laterReportPath = TestUtils::getTestDataPath("report_17_004.rep");
+  REQUIRE_FALSE(earlierReportPath.empty());
+  REQUIRE_FALSE(laterReportPath.empty());
+
+  std::ifstream input(laterReportPath, std::ios::binary);
+  REQUIRE(input.is_open());
+  std::ostringstream contentBuffer;
+  contentBuffer << input.rdbuf();
+  std::string laterReportContent = contentBuffer.str();
+
+  const std::string structureLine = "+ Crypt [1] : Crypt, closed to player units.";
+  const std::size_t structureLinePosition = laterReportContent.find(structureLine);
+  REQUIRE(structureLinePosition != std::string::npos);
+  laterReportContent.erase(structureLinePosition, structureLine.size());
+
+  const TemporaryReportFile temporaryReport(L"AtlantisMajordomoMissingStructure_", laterReportContent);
+
+  const std::wstring earlierReportPathWide(earlierReportPath.begin(), earlierReportPath.end());
+  REQUIRE(importReport(earlierReportPathWide, 100));
+  REQUIRE(structureRepository.findByIdAndCoordinates(1, 2, 10, 1) != nullptr);
+
+  REQUIRE(importReport(temporaryReport.filePath.wstring(), 100));
+  CHECK(structureRepository.findByIdAndCoordinates(1, 2, 10, 1) == nullptr);
+}
+
+TEST_CASE_METHOD(ReportRepositoryFullFixture,
+                 "ReportRepository retains structures in regions omitted from a later report",
+                 "[ReportRepository]")
+{
+  const std::string earlierReportPath = TestUtils::getTestDataPath("report_17_003.rep");
+  const std::string laterReportPath = TestUtils::getTestDataPath("report_17_004.rep");
+  REQUIRE_FALSE(earlierReportPath.empty());
+  REQUIRE_FALSE(laterReportPath.empty());
+
+  std::ifstream input(laterReportPath, std::ios::binary);
+  REQUIRE(input.is_open());
+  std::ostringstream contentBuffer;
+  contentBuffer << input.rdbuf();
+  std::string laterReportContent = contentBuffer.str();
+
+  const std::string omittedRegionHeader = "desert (2,10) in Fontennuondel";
+  const std::string followingRegionHeader = "desert (4,10) in Fontennuondel";
+  const std::size_t regionStart = laterReportContent.find(omittedRegionHeader);
+  REQUIRE(regionStart != std::string::npos);
+  const std::size_t regionEnd = laterReportContent.find(followingRegionHeader, regionStart);
+  REQUIRE(regionEnd != std::string::npos);
+  laterReportContent.erase(regionStart, regionEnd - regionStart);
+
+  const TemporaryReportFile temporaryReport(L"AtlantisMajordomoOmittedRegion_", laterReportContent);
+
+  const std::wstring earlierReportPathWide(earlierReportPath.begin(), earlierReportPath.end());
+  REQUIRE(importReport(earlierReportPathWide, 100));
+  REQUIRE(structureRepository.findByIdAndCoordinates(1, 2, 10, 1) != nullptr);
+
+  REQUIRE(importReport(temporaryReport.filePath.wstring(), 100));
+  CHECK(structureRepository.findByIdAndCoordinates(1, 2, 10, 1) != nullptr);
+}
+
+TEST_CASE_METHOD(ReportRepositoryFullFixture,
+                 "ReportRepository preserves newer structures when importing an older report",
+                 "[ReportRepository]")
+{
+  const std::string newerReportPath = TestUtils::getTestDataPath("report_17_004.rep");
+  const std::string olderReportPath = TestUtils::getTestDataPath("report_17_003.rep");
+  REQUIRE_FALSE(newerReportPath.empty());
+  REQUIRE_FALSE(olderReportPath.empty());
+
+  REQUIRE(importReport(std::wstring(newerReportPath.begin(), newerReportPath.end()), 100));
+  REQUIRE(importReport(std::wstring(olderReportPath.begin(), olderReportPath.end()), 100));
+
+  const Structure* structure = structureRepository.findByIdAndCoordinates(1, 2, 10, 1);
+  REQUIRE(structure != nullptr);
+  int latestMonth = 0;
+  int latestYear = 0;
+  REQUIRE(reportRepository.getLatestPeriod(latestMonth, latestYear));
+  CHECK(structure->getMonth() == latestMonth);
+  CHECK(structure->getYear() == latestYear);
 }
 
 TEST_CASE_METHOD(ReportRepositoryFullFixture, "ReportRepository addFromFile updates latest period", "[ReportRepository]")

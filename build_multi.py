@@ -316,14 +316,14 @@ def bump_about_version():
     """
     headers = [
         (
-            os.path.join(src_working_dir, "include", "GUI", "MainWindowWin.hpp"),
+            os.path.join(src_working_dir, "include", "GUI", "Win32", "MainWindowWin.hpp"),
             re.compile(
                 r'(static constexpr wchar_t kAboutVersion\[\] = L")([0-9]+)\.([0-9]+)\.([0-9]+)(";)',
                 re.MULTILINE
             ),
         ),
         (
-            os.path.join(src_working_dir, "include", "GUI", "MainWindowQt.hpp"),
+            os.path.join(src_working_dir, "include", "GUI", "Qt", "MainWindowQt.hpp"),
             re.compile(
                 r'(static constexpr const char\* kAboutVersion = ")([0-9]+)\.([0-9]+)\.([0-9]+)(";)',
                 re.MULTILINE

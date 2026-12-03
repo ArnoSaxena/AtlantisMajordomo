@@ -6,8 +6,10 @@
  */
 #include "Data/AppData.hpp"
 #include "Data/DataSerializer.hpp"
+#include "Function/OrderBusinessLogic.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 
 #include <cstddef>
 #include <map>
@@ -438,6 +440,7 @@ struct UnitNewRepositoryMock : RepositoryMock<UnitNewRepository, UnitNew>
            Strings flags, Counts items, int weight, int walk, int ride, int fly, int swim,
            Counts skills, int month, int year, int origin) override
   {
+    if (!acceptAdd) return false;
     added.push_back({ number, std::move(name), structure, x, y, z, std::move(flags),
       std::move(items), weight, walk, ride, fly, swim, std::move(skills), month, year, origin });
     return true;
@@ -449,6 +452,7 @@ struct UnitNewRepositoryMock : RepositoryMock<UnitNewRepository, UnitNew>
   }
 
   UnitNew* found { nullptr };
+  bool acceptAdd { true };
   std::vector<NewUnitInput> added;
   std::vector<std::vector<int>> lookups;
 };
@@ -599,6 +603,25 @@ struct UnusedRepositoryMock : Repository
   void clear() override {}
 };
 
+struct OrderRepositoryMock : OrderRepository
+{
+  struct Entry
+  {
+    int number;
+    bool fromNewUnit;
+    int x, y, z;
+    std::wstring token, text;
+  };
+
+  void addOrder(int number, bool fromNewUnit, int x, int y, int z,
+                std::wstring token, std::wstring text) override
+  {
+    added.push_back({ number, fromNewUnit, x, y, z, std::move(token), std::move(text) });
+  }
+  void clear() override { added.clear(); }
+  std::vector<Entry> added;
+};
+
 struct AppDataMock : AppData
 {
   explicit AppDataMock(Repositories repositories) : AppData(repositories), repos(repositories) {}
@@ -676,6 +699,7 @@ struct ServicesMock : DataSerializer::Services
   {
     finished.push_back(&appData);
     if (throwFinish) throw std::runtime_error("recalculation failed");
+    if (rebuildOrderState) OrderBusinessLogic::rebuildOrderStateAfterLoad(appData);
   }
 
   std::wstringbuf input, output;
@@ -685,6 +709,7 @@ struct ServicesMock : DataSerializer::Services
   std::vector<AppData*> finished;
   bool failReadOpen { false }, failWriteOpen { false }, failWrite { false }, badRead { false };
   bool throwRead { false }, throwWrite { false }, interruptRead { false }, throwFinish { false };
+  bool rebuildOrderState { false };
 };
 
 const wchar_t* const factionJson = LR"({
@@ -712,7 +737,7 @@ const wchar_t* const unitJson = LR"({
     "capacityWalk":82,"capacityRide":83,"capacityFly":84,"capacitySwim":85,
     "flags":["guarding","revealing"],"items":{"silv":71,"WOOD":0,"IRON":-4},
     "skills":["Combat [comb] 180","Invalid skill","Empty [NONE] 0"],
-    "canStudySkills":["TACT"],"orders":["@STUDY COMB","NAME UNIT \"North\""],
+    "combatMagicSkill":"FIRE","canStudySkills":["TACT"],"orders":["@STUDY COMB","NAME UNIT \"North\""],
     "onGuard":true}]
 })";
 
@@ -776,7 +801,6 @@ struct SerializerFixture
   void loadFaction() { REQUIRE(load(factionJson)); REQUIRE(factions.added.size() == 1); }
   void loadRegion() { REQUIRE(load(regionJson)); REQUIRE(regions.added.size() == 1); }
   void loadUnit() { REQUIRE(load(unitJson)); REQUIRE(units.added.size() == 1); }
-  void loadNewUnit() { REQUIRE(load(newUnitJson)); REQUIRE(newUnits.added.size() == 1); }
   void loadItem() { REQUIRE(load(itemJson)); REQUIRE(items.added.size() == 1); }
   void loadSkill() { REQUIRE(load(skillJson)); REQUIRE(skills.added.size() == 1); }
 
@@ -800,7 +824,7 @@ struct SerializerFixture
   EventRepositoryMock events;
   StructureRepositoryMock structures;
   StructInfoRepositoryMock structureInfo;
-  UnusedRepositoryMock<OrderRepository> orders;
+  OrderRepositoryMock orders;
   AppDataMock data {{
     reports, factions, items, skills, regions, units, newUnits,
     battles, events, structures, structureInfo, orders
@@ -911,10 +935,12 @@ TEST_CASE_METHOD(SerializerFixture, "DataSerializer saves region economy, exits,
 TEST_CASE_METHOD(SerializerFixture, "DataSerializer saves unit inventory, training, and guard status", "[DataSerializer]")
 {
   unit.guard = true;
+  unit.setCombatMagicSkill(L"FIRE");
   units.entries = { &unit };
   const std::wstring saved = savedArray(L"units");
   CHECK(saved.find(L"\"items\": {\"SILV\": 100, \"WOOD\": 3}") != std::wstring::npos);
   CHECK(saved.find(L"\"skills\": [\"COMB [COMB] 90\"]") != std::wstring::npos);
+  CHECK(saved.find(L"\"combatMagicSkill\": \"FIRE\"") != std::wstring::npos);
   CHECK(saved.find(L"\"onGuard\": true") != std::wstring::npos);
 }
 
@@ -932,14 +958,15 @@ TEST_CASE_METHOD(SerializerFixture, "DataSerializer escapes quotation marks in s
   CHECK(savedArray(L"units").find(L"\"orders\": [\"NAME UNIT \\\"North\\\"\"]") != std::wstring::npos);
 }
 
-TEST_CASE_METHOD(SerializerFixture, "DataSerializer saves new-unit origin, placement, and escaped warnings", "[DataSerializer]")
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer saves FORM orders without new-unit snapshots", "[DataSerializer]")
 {
-  newUnit.warnings = { L"Bad \"order\"\n" };
+  unit.orders = { L"FORM 99", L"STUDY COMB", L"END" };
+  units.entries = { &unit };
   newUnits.entries = { &newUnit };
-  const std::wstring saved = savedArray(L"unitNews");
-  CHECK(saved.find(L"\"futureStructureId\": 6") != std::wstring::npos);
-  CHECK(saved.find(L"\"originUnit\": 42") != std::wstring::npos);
-  CHECK(saved.find(L"\"warnings\": [\"Bad \\\"order\\\"\\n\"]") != std::wstring::npos);
+  REQUIRE(save());
+  const std::wstring saved = services.output.str();
+  CHECK(saved.find(L"\"unitNews\"") == std::wstring::npos);
+  CHECK(saved.find(L"\"orders\": [\"FORM 99\", \"STUDY COMB\", \"END\"]") != std::wstring::npos);
 }
 
 TEST_CASE_METHOD(SerializerFixture, "DataSerializer saves escaped event messages and error classification", "[DataSerializer]")
@@ -1233,6 +1260,12 @@ TEST_CASE_METHOD(SerializerFixture, "DataSerializer loads unit ownership, capaci
   CHECK(unit.guard);
 }
 
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer restores a unit combat magic skill", "[DataSerializer]")
+{
+  loadUnit();
+  CHECK(unit.getCombatMagicSkill() == L"FIRE");
+}
+
 TEST_CASE_METHOD(SerializerFixture, "DataSerializer normalizes loaded inventory while excluding nonpositive counts", "[DataSerializer]")
 {
   loadUnit();
@@ -1255,26 +1288,138 @@ TEST_CASE_METHOD(SerializerFixture, "DataSerializer restores repeat markers and 
   CHECK(unit.orders.at(1) == L"NAME UNIT \"North\"");
 }
 
-TEST_CASE_METHOD(SerializerFixture, "DataSerializer restores new-unit origin and structure placement at the correct coordinates", "[DataSerializer]")
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer ignores legacy new-unit snapshots", "[DataSerializer]")
 {
-  loadNewUnit();
+  REQUIRE(load(newUnitJson));
+  CHECK(newUnits.added.empty());
+  CHECK(newUnits.lookups.empty());
+}
+
+TEST_CASE_METHOD(SerializerFixture, "Loaded FORM orders replace conflicting legacy snapshots", "[DataSerializer]")
+{
+  unit.number = 500;
+  units.entries = { &unit };
+  services.rebuildOrderState = true;
+  const std::wstring json = LR"({
+    "latestReportMonth":8,"latestReportYear":7,
+    "units":[{"number":500,"month":8,"year":7,"orders":["FORM 7","STUDY COMB","END"]}],
+    "unitNews":[{"number":99,"originUnit":500}]
+  })";
+
+  REQUIRE(load(json));
+
+  REQUIRE(newUnits.added.size() == 1);
+  CHECK(newUnits.added.at(0).number == 7);
   CHECK(newUnits.added.at(0).origin == 500);
-  CHECK(newUnits.lookups == std::vector<std::vector<int>> {{ 99, -6, 8, 2 }});
-  CHECK(newUnit.futureStructure == 80);
 }
 
-TEST_CASE_METHOD(SerializerFixture, "DataSerializer restores new-unit inventory and training", "[DataSerializer]")
+TEST_CASE_METHOD(SerializerFixture, "Loaded orders rebuild a current-period formed unit", "[DataSerializer]")
 {
-  loadNewUnit();
-  CHECK(newUnits.added.at(0).items == Counts {{ L"SILV", 71 }});
-  CHECK(newUnits.added.at(0).skills == Counts {{ L"COMB", 180 }});
-  CHECK(newUnit.canStudy == Strings { L"TACT" });
+  unit.orders = { L"FORM 7", L"STUDY COMB", L"END" };
+  units.entries = { &unit };
+
+  OrderBusinessLogic::rebuildOrderStateAfterLoad(data);
+
+  REQUIRE(newUnits.added.size() == 1);
+  const auto& formed = newUnits.added.at(0);
+  CHECK(formed.number == 7);
+  CHECK(formed.origin == unit.number);
+  CHECK(formed.x == unit.x);
+  CHECK(formed.y == unit.y);
+  CHECK(formed.z == unit.z);
+  CHECK(formed.structure == unit.structure);
+  REQUIRE(orders.added.size() == 3);
+  CHECK(orders.added.at(1).fromNewUnit);
+  CHECK(orders.added.at(1).text == L"STUDY COMB");
 }
 
-TEST_CASE_METHOD(SerializerFixture, "DataSerializer restores the order of new-unit warnings", "[DataSerializer]")
+TEST_CASE_METHOD(SerializerFixture, "Loaded orders without FORM create no formed units", "[DataSerializer]")
 {
-  loadNewUnit();
-  CHECK(newUnit.warnings == Strings { L"First warning", L"Second \"warning\"" });
+  unit.orders = { L"STUDY COMB" };
+  units.entries = { &unit };
+
+  OrderBusinessLogic::rebuildOrderStateAfterLoad(data);
+
+  CHECK(newUnits.added.empty());
+  REQUIRE(orders.added.size() == 1);
+  CHECK_FALSE(orders.added.at(0).fromNewUnit);
+}
+
+TEST_CASE_METHOD(SerializerFixture, "Loading ignores FORM orders from older periods", "[DataSerializer]")
+{
+  unit.month = 7;
+  unit.orders = { L"FORM 7", L"STUDY COMB", L"END", L"WORK" };
+  units.entries = { &unit };
+
+  OrderBusinessLogic::rebuildOrderStateAfterLoad(data);
+
+  CHECK(newUnits.added.empty());
+  REQUIRE(orders.added.size() == 1);
+  CHECK(orders.added.at(0).text == L"WORK");
+}
+
+TEST_CASE_METHOD(SerializerFixture, "Loading preserves colliding formed and reported unit numbers", "[DataSerializer]")
+{
+  UnitMock otherOrigin;
+  unit.number = 42;
+  unit.orders = { L"FORM 42", L"WORK", L"END", L"STUDY COMB" };
+  otherOrigin.number = 50;
+  otherOrigin.x = 10;
+  otherOrigin.orders = { L"FORM 42", L"STUDY TACT", L"END" };
+  units.entries = { &unit, &otherOrigin };
+
+  OrderBusinessLogic::rebuildOrderStateAfterLoad(data);
+
+  REQUIRE(newUnits.added.size() == 2);
+  CHECK(newUnits.added.at(0).number == 42);
+  CHECK(newUnits.added.at(1).number == 42);
+  CHECK(newUnits.added.at(0).x == unit.x);
+  CHECK(newUnits.added.at(1).x == otherOrigin.x);
+  REQUIRE(orders.added.size() == 7);
+  CHECK(orders.added.at(1).text == L"WORK");
+  CHECK(orders.added.at(1).x == unit.x);
+  CHECK_FALSE(orders.added.at(3).fromNewUnit);
+  CHECK(orders.added.at(3).text == L"STUDY COMB");
+  CHECK(orders.added.at(5).text == L"STUDY TACT");
+  CHECK(orders.added.at(5).x == otherOrigin.x);
+}
+
+TEST_CASE_METHOD(SerializerFixture, "Loading FORM orders without a valid report period fails", "[DataSerializer]")
+{
+  reports.hasPeriod = false;
+  units.entries = { &unit };
+  services.rebuildOrderState = true;
+  const std::wstring json =
+    LR"({"units":[{"number":42,"orders":["FORM 7","WORK","END"]}]})";
+
+  REQUIRE_FALSE(load(json));
+  CHECK(DataSerializer::getLastError() ==
+        L"Exception during load: Cannot rebuild formed units without a valid latest report period");
+  CHECK(data.clearCalls == 2);
+  CHECK(newUnits.added.empty());
+}
+
+TEST_CASE_METHOD(SerializerFixture, "Loading without a report period accepts ordinary orders", "[DataSerializer]")
+{
+  reports.hasPeriod = false;
+  unit.orders = { L"WORK" };
+  units.entries = { &unit };
+
+  OrderBusinessLogic::rebuildOrderStateAfterLoad(data);
+
+  CHECK(newUnits.added.empty());
+  REQUIRE(orders.added.size() == 1);
+  CHECK(orders.added.at(0).text == L"WORK");
+}
+
+TEST_CASE_METHOD(SerializerFixture, "Loading reports a formed-unit identity conflict", "[DataSerializer]")
+{
+  unit.orders = { L"FORM 7", L"WORK", L"END" };
+  units.entries = { &unit };
+  newUnits.acceptAdd = false;
+
+  CHECK_THROWS_WITH(OrderBusinessLogic::rebuildOrderStateAfterLoad(data),
+                    "Cannot rebuild formed units: duplicate number and coordinates");
 }
 
 TEST_CASE_METHOD(SerializerFixture, "DataSerializer loads event messages without constructing domain events", "[DataSerializer]")

@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <map>
+#include <stdexcept>
 
 namespace {
 // Helper to check if an order is a DECLARE DEFAULT order
@@ -422,44 +423,13 @@ bool rewriteFactionDeclareOrders(AppData& appData,
     return changed;
 }
 
-void syncOrderRepositoryForSavedUnit(AppData& appData,
-                                     int originUnitNumber,
-                                     bool recalculateAfterOrdersValues)
+static void appendUnitOrders(const Unit& originUnit, OrderRepository& orderRepository,
+                             bool includeFormOrders)
 {
-    if (originUnitNumber <= 0)
-    {
-        return;
-    }
-
-    Unit* originUnit = appData.unitRepository().findByNumber(originUnitNumber);
-    if (!originUnit)
-    {
-        return;
-    }
-
-    auto& orderRepository = appData.orderRepository();
-
-    std::vector<int> staleNewUnitNumbers;
-    for (const UnitNew* unitNew : appData.unitNewRepository().findByOriginUnit(originUnitNumber))
-    {
-        if (unitNew)
-        {
-            staleNewUnitNumbers.push_back(unitNew->getUnitNumber());
-        }
-    }
-
-    orderRepository.removeOrdersForUnit(originUnitNumber, false);
-    orderRepository.removeOrdersForUnit(originUnitNumber, true);
-    for (int staleNewUnitNumber : staleNewUnitNumbers)
-    {
-        orderRepository.removeOrdersForUnit(staleNewUnitNumber, false);
-        orderRepository.removeOrdersForUnit(staleNewUnitNumber, true);
-    }
-
     bool insideFormBlock = false;
     int currentFormUnitNumber = 0;
 
-    for (const std::wstring& orderLine : originUnit->getOrders())
+    for (const std::wstring& orderLine : originUnit.getOrders())
     {
         const std::wstring trimmedLine = StringUtils::trimWhitespace(orderLine);
         if (trimmedLine.empty())
@@ -479,24 +449,27 @@ void syncOrderRepositoryForSavedUnit(AppData& appData,
             currentFormUnitNumber = parsedFormUnitNumber;
         }
 
-        const int issuingUnitNumber = insideFormBlock ? currentFormUnitNumber : originUnitNumber;
+        const int issuingUnitNumber = insideFormBlock ? currentFormUnitNumber : originUnit.getUnitNumber();
         const bool fromNewUnit = insideFormBlock;
 
-        std::wstring orderToken;
-        if (!OrderParsingUtils::tryExtractOrderKeywordUpper(trimmedLine, orderToken))
+        if (!fromNewUnit || includeFormOrders)
         {
-            orderToken.clear();
-        }
+            std::wstring orderToken;
+            if (!OrderParsingUtils::tryExtractOrderKeywordUpper(trimmedLine, orderToken))
+            {
+                orderToken.clear();
+            }
 
-        orderRepository.addOrder(
-            issuingUnitNumber,
-            fromNewUnit,
-            originUnit->getXCoordinate(),
-            originUnit->getYCoordinate(),
-            originUnit->getZCoordinate(),
-            std::move(orderToken),
-            trimmedLine
-        );
+            orderRepository.addOrder(
+                issuingUnitNumber,
+                fromNewUnit,
+                originUnit.getXCoordinate(),
+                originUnit.getYCoordinate(),
+                originUnit.getZCoordinate(),
+                std::move(orderToken),
+                trimmedLine
+            );
+        }
 
         if (insideFormBlock && StringUtils::toUpper(trimmedLine) == L"END")
         {
@@ -504,6 +477,37 @@ void syncOrderRepositoryForSavedUnit(AppData& appData,
             currentFormUnitNumber = 0;
         }
     }
+}
+
+void syncOrderRepositoryForSavedUnit(AppData& appData,
+                                     int originUnitNumber,
+                                     bool recalculateAfterOrdersValues)
+{
+    if (originUnitNumber <= 0)
+    {
+        return;
+    }
+
+    Unit* originUnit = appData.unitRepository().findByNumber(originUnitNumber);
+    if (!originUnit)
+    {
+        return;
+    }
+
+    auto& orderRepository = appData.orderRepository();
+    orderRepository.removeOrdersForUnit(originUnitNumber, false);
+    for (const UnitNew* unitNew : appData.unitNewRepository().findByOriginUnit(originUnitNumber))
+    {
+        if (unitNew)
+        {
+            orderRepository.removeNewUnitOrdersAtCoordinates(
+                unitNew->getUnitNumber(),
+                unitNew->getXCoordinate(),
+                unitNew->getYCoordinate(),
+                unitNew->getZCoordinate());
+        }
+    }
+    appendUnitOrders(*originUnit, orderRepository, true);
 
     if (recalculateAfterOrdersValues)
     {
@@ -511,7 +515,49 @@ void syncOrderRepositoryForSavedUnit(AppData& appData,
     }
 }
 
-void rebuildUnitNewRepositoryFromOrders(const UnitRepository& unitRepository,
+void rebuildOrderStateAfterLoad(AppData& appData)
+{
+    int month = 0;
+    int year = 0;
+    const bool hasPeriod = appData.reportRepository().getLatestPeriod(month, year);
+    const UnitRepository& units = appData.unitRepository();
+    if (!hasPeriod)
+    {
+        for (std::size_t index = 0; index < units.size(); ++index)
+        {
+            if (!OrderParsingUtils::extractFormNewUnitNumbers(units.at(index).getOrders()).empty())
+            {
+                throw std::runtime_error("Cannot rebuild formed units without a valid latest report period");
+            }
+        }
+    }
+
+    if (hasPeriod)
+    {
+        if (!rebuildUnitNewRepositoryFromOrders(units, appData.unitNewRepository(), month, year))
+        {
+            throw std::runtime_error("Cannot rebuild formed units: duplicate number and coordinates");
+        }
+    }
+    else
+    {
+        appData.unitNewRepository().clear();
+    }
+
+    auto& orders = appData.orderRepository();
+    orders.clear();
+    for (std::size_t index = 0; index < units.size(); ++index)
+    {
+        const Unit& unit = units.at(index);
+        if (unit.getUnitNumber() > 0)
+        {
+            const bool currentPeriod = hasPeriod && unit.getMonth() == month && unit.getYear() == year;
+            appendUnitOrders(unit, orders, currentPeriod);
+        }
+    }
+}
+
+bool rebuildUnitNewRepositoryFromOrders(const UnitRepository& unitRepository,
                                          UnitNewRepository& unitNewRepository,
                                          int currentMonth,
                                          int currentYear)
@@ -529,7 +575,7 @@ void rebuildUnitNewRepositoryFromOrders(const UnitRepository& unitRepository,
             OrderParsingUtils::extractFormNewUnitNumbers(unit.getOrders());
         for (int formUnitNumber : formUnitNumbers)
         {
-            unitNewRepository.add(
+            if (!unitNewRepository.add(
                 formUnitNumber,
                 L"New Unit",
                 unit.getStructureId(),
@@ -546,9 +592,13 @@ void rebuildUnitNewRepositoryFromOrders(const UnitRepository& unitRepository,
                 std::map<std::wstring, int>(),
                 unit.getMonth(),
                 unit.getYear(),
-                unit.getUnitNumber());
+                unit.getUnitNumber()))
+            {
+                return false;
+            }
         }
     }
+    return true;
 }
 
 int computeNextNewUnitNumber(AppData* appData, int x, int y, int z)

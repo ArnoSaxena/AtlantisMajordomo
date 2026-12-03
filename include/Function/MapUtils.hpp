@@ -28,6 +28,8 @@
 
 #include <array>
 #include <string>
+#include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -40,14 +42,18 @@ struct POINT
 };
 #endif
 
+class Structure;
+
 /**
- * @brief Pure geometric utilities for hex-map calculations.
+ * @brief Pure geometric utilities for hex-map calculations and coordinate operations.
  *
  * These functions have no dependency on Win32 GUI state and are designed
  * to be reusable by both the Win32 and Qt builds.
  */
 namespace MapUtils
 {
+
+// --- Hexagon rendering ---
 
 /**
  * @brief Computes the six vertices of a flat-top hexagon.
@@ -67,5 +73,88 @@ std::array<POINT, 6> buildHexagonPolygon(int centerX, int centerY, int hexWidth)
  * @param direction Compass direction: N, NE, SE, S, SW, or NW.
  */
 POINT getRoadEndpointForDirection(const std::array<POINT, 6>& polygon, const std::wstring& direction);
+
+// --- Coordinate formatting ---
+
+/**
+ * @brief Formats coordinates as a string in the format (x,y) or (x,y,z).
+ *
+ * @param xCoordinate The x coordinate.
+ * @param yCoordinate The y coordinate.
+ * @param zCoordinate The z coordinate (default 1).
+ * @param omitDefaultZ If true, omits z if it equals 1; if false, always includes z.
+ * @param includeSpaces If true, uses ", " as delimiter; if false, uses ",".
+ * @return Formatted coordinate string.
+ */
+std::wstring formatCoordinates(int xCoordinate,
+                               int yCoordinate,
+                               int zCoordinate,
+                               bool omitDefaultZ = true,
+                               bool includeSpaces = false);
+
+/**
+ * @brief Attempts to parse a coordinate string in the format (x,y) or (x,y,z).
+ *
+ * @param coordinates The coordinate string to parse.
+ * @param xCoordinate Output parameter for x coordinate.
+ * @param yCoordinate Output parameter for y coordinate.
+ * @param zCoordinate Output parameter for z coordinate (defaults to 1 if not provided).
+ * @return True if parsing succeeded, false otherwise.
+ */
+bool tryParseCoordinates(const std::wstring& coordinates, int& xCoordinate, int& yCoordinate, int& zCoordinate);
+
+// --- Hex direction helpers ---
+
+/**
+ * @brief Checks if a direction string represents a westerly direction.
+ *
+ * @param direction The direction string (e.g., "W", "west", "NW", "northwest").
+ * @return True if the direction is westerly (W, NW, or SW); false otherwise.
+ */
+bool isWestDirection(const std::wstring& direction);
+
+/**
+ * @brief Checks if a direction string represents an easterly direction.
+ *
+ * @param direction The direction string (e.g., "E", "east", "NE", "northeast").
+ * @return True if the direction is easterly (E, NE, or SE); false otherwise.
+ */
+bool isEastDirection(const std::wstring& direction);
+
+/**
+ * @brief Normalizes a direction string to a standard hex direction.
+ *
+ * @param direction The direction string (case-insensitive).
+ * @return Normalized direction as "N", "NE", "SE", "S", "SW", or "NW"; empty string if unrecognized.
+ */
+std::wstring normalizeHexDirection(const std::wstring& direction);
+
+/**
+ * @brief Calculates the path of coordinates following a series of movement directions.
+ *
+ * @param startX The starting x coordinate.
+ * @param startY The starting y coordinate.
+ * @param directions Vector of normalized hex directions (N, NE, SE, S, SW, NW).
+ * @return Vector of coordinate pairs representing the path, including the starting position.
+ */
+std::vector<std::pair<int, int>> calculateMovePathCoordinates(int startX, int startY, const std::vector<std::wstring>& directions);
+
+/**
+ * @brief Wraps an x-coordinate to the valid map range using modulo arithmetic.
+ *
+ * @param xCoordinate The coordinate to wrap.
+ * @param minX The minimum valid x coordinate.
+ * @param maxX The maximum valid x coordinate (inclusive).
+ * @return The wrapped x coordinate within [minX, maxX].
+ */
+int wrapMapXCoordinate(int xCoordinate, int minX, int maxX);
+
+/**
+ * @brief Extracts the road direction from a structure's type.
+ *
+ * @param structure The structure to extract from.
+ * @return The road direction (e.g., "N", "NE", "SE", etc.) or empty string if no road.
+ */
+std::wstring extractRoadDirectionFromStructure(const Structure& structure);
 
 } // namespace MapUtils

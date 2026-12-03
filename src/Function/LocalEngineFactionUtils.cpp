@@ -5,22 +5,9 @@
  */
 #include "Function/LocalEngineFactionUtils.hpp"
 
+#include "Function/StringUtils.hpp"
+
 #include <fstream>
-
-namespace
-{
-std::wstring trimWhitespace(const std::wstring& value)
-{
-  const size_t firstNonWhitespace = value.find_first_not_of(L" \t\r");
-  const size_t lastNonWhitespace = value.find_last_not_of(L" \t\r");
-  if (firstNonWhitespace == std::wstring::npos)
-  {
-    return L"";
-  }
-
-  return value.substr(firstNonWhitespace, lastNonWhitespace - firstNonWhitespace + 1);
-}
-}
 
 namespace LocalEngineFactionUtils
 {
@@ -64,7 +51,7 @@ AddFactionResult addFaction(const std::filesystem::path& enginePath,
       continue;
     }
 
-    const std::wstring existingFactionName = trimWhitespace(line.substr(5));
+    const std::wstring existingFactionName = StringUtils::trimSpaceTabOrCR(line.substr(5));
     if (existingFactionName == factionName)
     {
       return AddFactionResult::DuplicateName;

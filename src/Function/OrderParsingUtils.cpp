@@ -161,6 +161,49 @@ bool tryExtractOrderKeywordUpper(const std::wstring& orderLine, std::wstring& ke
   return !keyword.empty();
 }
 
+bool tryParseCombatOrder(const std::wstring& orderLine, std::wstring& skillOperand)
+{
+  skillOperand.clear();
+
+  std::vector<std::wstring> tokens;
+  std::vector<bool> tokenWasQuoted;
+  if (!tokenizeOrderLine(orderLine, tokens, tokenWasQuoted) || tokens.empty())
+  {
+    return false;
+  }
+
+  std::size_t tokenIndex = 0;
+  if (!tokens.front().empty() && tokens.front().front() == L'@')
+  {
+    if (tokens.front().size() == 1)
+    {
+      tokenIndex = 1;
+    }
+    else
+    {
+      tokens.front().erase(tokens.front().begin());
+    }
+  }
+
+  if (tokenIndex >= tokens.size())
+  {
+    return false;
+  }
+
+  if (StringUtils::toUpper(tokens[tokenIndex]) != L"COMBAT")
+  {
+    return false;
+  }
+
+  ++tokenIndex;
+  if (tokens.size() == tokenIndex + 1)
+  {
+    skillOperand = tokens[tokenIndex];
+  }
+
+  return true;
+}
+
 bool tryParseFormNewUnitLine(const std::wstring& orderLine, int& newUnitNumber)
 {
   std::vector<std::wstring> tokens;

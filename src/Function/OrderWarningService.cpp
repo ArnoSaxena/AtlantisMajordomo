@@ -1,4 +1,4 @@
-/* 
+﻿/* 
  * Copyright (C) 2026 Arno Saxena
  *
  * Atlantis Majordomo
@@ -32,7 +32,7 @@
 #include "Data/Unit.hpp"
 #include "Data/UnitNew.hpp"
 #include "Function/CommandSimulationService.hpp"
-#include "Function/CoordinateUtils.hpp"
+#include "Function/MapUtils.hpp"
 #include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 #include "Function/UnitCapacityUtils.hpp"
@@ -179,7 +179,7 @@ bool tryResolveMoveDestinationCoordinates(const UnitLike& unit,
   directions.reserve(tokens.size());
   for (const std::wstring& token : tokens)
   {
-    const std::wstring normalizedDirection = CoordinateUtils::normalizeHexDirection(token);
+    const std::wstring normalizedDirection = MapUtils::normalizeHexDirection(token);
     if (normalizedDirection.empty())
     {
       break;
@@ -194,7 +194,7 @@ bool tryResolveMoveDestinationCoordinates(const UnitLike& unit,
   }
 
   const std::vector<std::pair<int, int>> movePath =
-    CoordinateUtils::calculateMovePathCoordinates(unit.getXCoordinate(), unit.getYCoordinate(), directions);
+    MapUtils::calculateMovePathCoordinates(unit.getXCoordinate(), unit.getYCoordinate(), directions);
   if (movePath.empty())
   {
     return true;
@@ -653,6 +653,71 @@ void checkCastWarningsForMainFaction(AppData& appData, int mainFactionNumber)
   }
 }
 
+bool unitHasSkillToken(const Unit& unit, const std::wstring& token)
+{
+  for (const auto& [unitToken, days] : unit.getSkills())
+  {
+    if (days > 0 && StringUtils::normalizeToken(unitToken) == token)
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+void checkCombatWarningsForMainFaction(AppData& appData, int mainFactionNumber)
+{
+  auto& unitRepository = appData.unitRepository();
+  for (std::size_t index = 0; index < unitRepository.size(); ++index)
+  {
+    const Unit& view = unitRepository.at(index);
+    if (view.getFactionNumber() != mainFactionNumber)
+    {
+      continue;
+    }
+
+    Unit* unit = unitRepository.findByNumber(view.getUnitNumber());
+    if (!unit)
+    {
+      continue;
+    }
+
+    for (const std::wstring& orderLine : filterOrdersIgnoringFormBlocks(unit->getOrders()))
+    {
+      std::wstring skillOperand;
+      if (!OrderParsingUtils::tryParseCombatOrder(orderLine, skillOperand))
+      {
+        continue;
+      }
+
+      if (skillOperand.empty())
+      {
+        unit->addWarning(L"COMBAT: expected one skill token");
+        continue;
+      }
+
+      const std::wstring skillToken = StringUtils::normalizeToken(skillOperand);
+      const Skill* skill = appData.skillRepository().findByIdentifier(skillToken);
+      if (!skill)
+      {
+        unit->addWarning(L"COMBAT: unknown skill " + skillOperand);
+        continue;
+      }
+
+      if (!unitHasSkillToken(*unit, skillToken))
+      {
+        unit->addWarning(L"COMBAT: unit does not know skill " + skill->getIdentifierToken());
+        continue;
+      }
+
+      if (!skill->isMagic())
+      {
+        unit->addWarning(L"COMBAT: " + skill->getIdentifierToken() + L" is not a magic skill");
+      }
+    }
+  }
+}
+
 int resolveBestQualifiedProductionSkillLevelForWarning(const Unit& unit, const Item& producedItem)
 {
   int bestLevel = 0;
@@ -980,16 +1045,6 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
 
       unitsWithGiveTakeOrders.insert(unitNumber);
 
-      std::wstring resolvedToken;
-      if (!tryResolveItemTokenForWarning(appData,
-                                         parsedOrder.itemOperand,
-                                         parsedOrder.itemOperandWasQuoted,
-                                         resolvedToken))
-      {
-        continue;
-      }
-
-      // GIVE is region-local: warn when target unit is outside issuer's region.
       if (!parsedOrder.isTake)
       {
         if (parsedOrder.otherUnitIsNew)
@@ -1001,19 +1056,38 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
             unit->getZCoordinate());
           if (!targetNewUnit)
           {
-            unit->addWarning(L"GIVE: target NEW unit does not exist in the same region");
+            unit->addWarning(L"GIVE: target NEW unit " + std::to_wstring(parsedOrder.otherUnitNumber)
+                             + L" not found in the same region: " + orderLine);
             continue;
           }
         }
-
-        const Unit* targetUnit = unitRepository.findByNumber(parsedOrder.otherUnitNumber);
-        if (!parsedOrder.otherUnitIsNew && targetUnit &&
-            (targetUnit->getXCoordinate() != unit->getXCoordinate()
-             || targetUnit->getYCoordinate() != unit->getYCoordinate()
-             || targetUnit->getZCoordinate() != unit->getZCoordinate()))
+        else
         {
-          unit->addWarning(L"GIVE: target unit is not in the same region");
+          const Unit* targetUnit = unitRepository.findByNumber(parsedOrder.otherUnitNumber);
+          if (!targetUnit)
+          {
+            unit->addWarning(L"GIVE: target unit " + std::to_wstring(parsedOrder.otherUnitNumber)
+                             + L" not found in the report: " + orderLine);
+            continue;
+          }
+          if (targetUnit->getXCoordinate() != unit->getXCoordinate()
+              || targetUnit->getYCoordinate() != unit->getYCoordinate()
+              || targetUnit->getZCoordinate() != unit->getZCoordinate())
+          {
+            unit->addWarning(L"GIVE: target unit " + std::to_wstring(parsedOrder.otherUnitNumber)
+                             + L" is not in the same region: " + orderLine);
+            continue;
+          }
         }
+      }
+
+      std::wstring resolvedToken;
+      if (!tryResolveItemTokenForWarning(appData,
+                                         parsedOrder.itemOperand,
+                                         parsedOrder.itemOperandWasQuoted,
+                                         resolvedToken))
+      {
+        continue;
       }
 
       int sourceUnitNumber = unitNumber;
@@ -1024,10 +1098,30 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
         destinationUnitNumber = unitNumber;
       }
 
-      auto sourceIt = availableByUnit.find(sourceUnitNumber);
+      auto sourceIt = parsedOrder.isTake && parsedOrder.otherUnitIsNew
+        ? availableByUnit.end() : availableByUnit.find(sourceUnitNumber);
       if (sourceIt == availableByUnit.end())
       {
-        unit->addWarning(orderLine);
+        const std::wstring sourceName = (parsedOrder.otherUnitIsNew ? L"NEW unit " : L"unit ")
+          + std::to_wstring(sourceUnitNumber);
+        const Unit* sourceUnit = parsedOrder.otherUnitIsNew ? nullptr : unitRepository.findByNumber(sourceUnitNumber);
+        if (parsedOrder.otherUnitIsNew && !appData.unitNewRepository().findByNumberAndCoordinates(
+              parsedOrder.otherUnitNumber, unit->getXCoordinate(), unit->getYCoordinate(), unit->getZCoordinate()))
+        {
+          unit->addWarning(L"TAKE: source " + sourceName + L" not found in the same region: " + orderLine);
+        }
+        else if (!parsedOrder.otherUnitIsNew && !sourceUnit)
+        {
+          unit->addWarning(L"TAKE: source " + sourceName + L" not found in the report: " + orderLine);
+        }
+        else if (sourceUnit && sourceUnit->getFactionNumber() != mainFactionNumber)
+        {
+          unit->addWarning(L"TAKE: source " + sourceName + L" is not in the main faction: " + orderLine);
+        }
+        else
+        {
+          unit->addWarning(L"TAKE: inventory of source " + sourceName + L" is unavailable for checking: " + orderLine);
+        }
         continue;
       }
 
@@ -1052,7 +1146,14 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
 
       if (invalidAmount)
       {
-        unit->addWarning(orderLine);
+        const std::wstring description = parsedOrder.isTake
+          ? L"TAKE: not enough " + resolvedToken + L" in unit " + std::to_wstring(sourceUnitNumber)
+          : L"not enough " + resolvedToken + L" to give to "
+              + (parsedOrder.otherUnitIsNew ? L"NEW unit " : L"unit ")
+              + std::to_wstring(destinationUnitNumber);
+        unit->addWarning(description + L" (requested " + std::to_wstring(transferAmount)
+                         + L", available " + std::to_wstring(availableAmount) + L")"
+                         + (parsedOrder.isTake ? L": " + orderLine : L""));
         continue;
       }
 
@@ -1071,7 +1172,8 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
         sourceCounts.erase(resolvedToken);
       }
 
-      auto destinationIt = availableByUnit.find(destinationUnitNumber);
+      auto destinationIt = !parsedOrder.isTake && parsedOrder.otherUnitIsNew
+        ? availableByUnit.end() : availableByUnit.find(destinationUnitNumber);
       if (destinationIt != availableByUnit.end())
       {
         destinationIt->second[resolvedToken] += transferAmount;
@@ -2006,6 +2108,71 @@ void checkShipCapacityWarningsForMainFaction(AppData& appData, int mainFactionNu
   }
 }
 
+void checkDuplicateFormNumbersForMainFaction(AppData& appData, int mainFactionNumber)
+{
+  int month = 0;
+  int year = 0;
+  if (!appData.reportRepository().getLatestPeriod(month, year))
+  {
+    return;
+  }
+
+  using FormKey = std::tuple<int, int, int, int>;
+  std::map<FormKey, std::vector<int>> originsByForm;
+  auto& units = appData.unitRepository();
+  for (std::size_t index = 0; index < units.size(); ++index)
+  {
+    const Unit& unit = units.at(index);
+    if (unit.getFactionNumber() != mainFactionNumber ||
+        unit.getMonth() != month || unit.getYear() != year)
+    {
+      continue;
+    }
+
+    for (const std::wstring& line : unit.getOrders())
+    {
+      int number = 0;
+      if (OrderParsingUtils::tryParseFormNewUnitLine(line, number))
+      {
+        originsByForm[{unit.getXCoordinate(), unit.getYCoordinate(),
+                       unit.getZCoordinate(), number}].push_back(unit.getUnitNumber());
+      }
+    }
+  }
+
+  for (const auto& [key, origins] : originsByForm)
+  {
+    if (origins.size() < 2)
+    {
+      continue;
+    }
+
+    const std::wstring warning = L"Duplicate FORM " + std::to_wstring(std::get<3>(key));
+    const std::set<int> uniqueOrigins(origins.begin(), origins.end());
+    for (int origin : uniqueOrigins)
+    {
+      if (Unit* unit = units.findByNumber(origin))
+      {
+        std::wstring otherOrigins;
+        for (int otherOrigin : uniqueOrigins)
+        {
+          if (otherOrigin == origin)
+          {
+            continue;
+          }
+          if (!otherOrigins.empty())
+          {
+            otherOrigins += L", ";
+          }
+          otherOrigins += std::to_wstring(otherOrigin);
+        }
+        unit->addWarning(otherOrigins.empty() ? warning :
+          warning + L" (by " + otherOrigins + L")");
+      }
+    }
+  }
+}
+
 void checkMonthLongOrderWarningsForMainFaction(AppData& appData, int mainFactionNumber)
 {
   auto& unitRepository = appData.unitRepository();
@@ -2142,11 +2309,13 @@ void OrderWarningService::runForMainFaction(AppData& appData)
     return;
   }
 
+  checkDuplicateFormNumbersForMainFaction(appData, mainFactionNumber);
   checkMonthLongOrderWarningsForMainFaction(appData, mainFactionNumber);
 
   checkGiveTakeWarningsForMainFaction(appData, mainFactionNumber);
   checkTransportWarningsForMainFaction(appData, mainFactionNumber);
   checkProduceOverproductionWarnings(appData, mainFactionNumber);
+  checkCombatWarningsForMainFaction(appData, mainFactionNumber);
   checkCastWarningsForMainFaction(appData, mainFactionNumber);
   CommandSimulationService::processMainFactionClaimEffects(appData);
   checkStudyWarningsForMainFaction(appData, mainFactionNumber);
@@ -2156,3 +2325,4 @@ void OrderWarningService::runForMainFaction(AppData& appData)
   updateFutureStructureIdsForMainFaction(appData, mainFactionNumber);
   checkShipCapacityWarningsForMainFaction(appData, mainFactionNumber);
 }
+

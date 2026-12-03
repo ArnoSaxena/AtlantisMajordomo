@@ -70,6 +70,17 @@ TEST_CASE_METHOD(UnitFixture, "Unit skills are stored", "[Unit]")
   CHECK(skills.at(L"FIRE") == 30);
 }
 
+TEST_CASE_METHOD(UnitFixture, "Unit combat magic skill defaults to empty", "[Unit]")
+{
+  CHECK(unit.getCombatMagicSkill().empty());
+}
+
+TEST_CASE_METHOD(UnitFixture, "Unit combat magic skill can be set", "[Unit]")
+{
+  unit.setCombatMagicSkill(L"FIRE");
+  CHECK(unit.getCombatMagicSkill() == L"FIRE");
+}
+
 TEST_CASE_METHOD(UnitFixture, "Unit name can be set", "[Unit]")
 {
   unit.setUnitName(L"Archers");

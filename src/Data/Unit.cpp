@@ -166,6 +166,16 @@ const std::map<std::wstring, int>& Unit::getSkillsAfterOrders() const
   return skillsAfterOrders_;
 }
 
+const std::wstring& Unit::getCombatMagicSkill() const
+{
+  return combatMagicSkill_;
+}
+
+const std::wstring& Unit::getOriginalCombatMagicSkill() const
+{
+  return originalCombatMagicSkill_;
+}
+
 const std::vector<std::wstring>& Unit::getCanStudySkillTokens() const
 {
   return canStudySkillTokens_;
@@ -311,6 +321,22 @@ void Unit::setSkills(std::map<std::wstring, int> skills)
 void Unit::setSkillsAfterOrders(std::map<std::wstring, int> skillsAfterOrders)
 {
   skillsAfterOrders_ = std::move(skillsAfterOrders);
+}
+
+void Unit::setCombatMagicSkill(std::wstring combatMagicSkill)
+{
+  originalCombatMagicSkill_ = std::move(combatMagicSkill);
+  combatMagicSkill_ = originalCombatMagicSkill_;
+}
+
+void Unit::setCombatMagicSkillAfterOrders(std::wstring combatMagicSkill)
+{
+  combatMagicSkill_ = std::move(combatMagicSkill);
+}
+
+void Unit::resetCombatMagicSkillAfterOrders()
+{
+  combatMagicSkill_ = originalCombatMagicSkill_;
 }
 
 void Unit::setCanStudySkillTokens(std::vector<std::wstring> canStudySkillTokens)

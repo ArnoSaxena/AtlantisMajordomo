@@ -71,7 +71,7 @@ public:
   virtual Faction* findByNumber(int factionNumber);
   virtual const Faction* findByNumber(int factionNumber) const;
 
-  int getMainFactionNumber() const;
+  virtual int getMainFactionNumber() const;
   Faction* getMainFaction();
   const Faction* getMainFaction() const;
 

@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -1082,6 +1083,28 @@ TEST_CASE_METHOD(CommandsFixture, "Commands TAX caps income at the remaining tax
   unit.skills = {{ L"COMB", 30 }};
   orders.add(1, L"TAX");
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 125);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TAX uses the configured silver per man amount", "[Commands]")
+{
+  data.setTaxPerMan(75);
+  region.tax = 200;
+  unit.skills = {{ L"COMB", 30 }};
+  orders.add(1, L"TAX");
+
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 250);
+  CHECK(Commands::calculateAfterCommandRegionEconomy(data, region).remainingTaxableIncome == 50);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TAX caps large configured amounts without overflowing capacity", "[Commands]")
+{
+  data.setTaxPerMan(std::numeric_limits<int>::max());
+  region.tax = 200;
+  unit.skills = {{ L"COMB", 30 }};
+  orders.add(1, L"TAX");
+
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 300);
+  CHECK(Commands::calculateAfterCommandRegionEconomy(data, region).remainingTaxableIncome == 0);
 }
 
 TEST_CASE_METHOD(CommandsFixture, "Commands TAX requires combat level one", "[Commands]")

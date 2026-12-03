@@ -34,14 +34,13 @@
 #include "Data/StructInfoRepository.hpp"
 #include "Data/Unit.hpp"
 #include "Data/UnitRepository.hpp"
-#include "Data/UnitNew.hpp"
-#include "Data/UnitNewRepository.hpp"
 #include "Data/Item.hpp"
 #include "Data/ItemRepository.hpp"
 #include "Data/SkillRepository.hpp"
 #include "Function/CommandSimulationService.hpp"
 #include "Function/JsonUtils.hpp"
 #include "Function/OrderBusinessLogic.hpp"
+#include "Function/OrderWarningService.hpp"
 #include "Function/StringUtils.hpp"
 
 #include <algorithm>
@@ -84,13 +83,9 @@ namespace
 
     void finishLoad(AppData& appData) override
     {
-      appData.orderRepository().clear();
-      for (std::size_t index = 0; index < appData.unitRepository().size(); ++index)
-      {
-        const int originUnitNumber = appData.unitRepository().at(index).getUnitNumber();
-        OrderBusinessLogic::syncOrderRepositoryForSavedUnit(appData, originUnitNumber, false);
-      }
+      OrderBusinessLogic::rebuildOrderStateAfterLoad(appData);
       CommandSimulationService::recalculateAfterOrdersValues(appData);
+      OrderWarningService::runForMainFaction(appData);
     }
   };
 }
@@ -282,6 +277,7 @@ bool DataSerializer::saveToFile(const AppData& appData, const std::wstring& file
         file << L"\"" << skillText << L"\"";
       }
       file << L"],\n";
+      file << L"      \"combatMagicSkill\": \"" << JsonUtils::escapeJsonString(unit.getOriginalCombatMagicSkill()) << L"\",\n";
       file << L"      \"canStudySkills\": [";
       const auto& canStudySkills = unit.getCanStudySkillTokens();
       for (size_t j = 0; j < canStudySkills.size(); ++j)
@@ -304,77 +300,6 @@ bool DataSerializer::saveToFile(const AppData& appData, const std::wstring& file
 
     file << L"\n  ],\n";
 
-    // Serialize UnitNew objects separately from normal units.
-    file << L"  \"unitNews\": [\n";
-    const UnitNewRepository& unitNewRepo = appData.unitNewRepository();
-    for (size_t i = 0; i < unitNewRepo.size(); ++i)
-    {
-      const UnitNew& unitNew = unitNewRepo.at(i);
-      if (i > 0) file << L",\n";
-      file << L"    {\n";
-      file << L"      \"number\": " << unitNew.getUnitNumber() << L",\n";
-      file << L"      \"name\": \"" << JsonUtils::escapeJsonString(unitNew.getUnitName()) << L"\",\n";
-      file << L"      \"structureId\": " << unitNew.getStructureId() << L",\n";
-      file << L"      \"futureStructureId\": " << unitNew.getFutureStructureId() << L",\n";
-      file << L"      \"x\": " << unitNew.getXCoordinate() << L",\n";
-      file << L"      \"y\": " << unitNew.getYCoordinate() << L",\n";
-      file << L"      \"z\": " << unitNew.getZCoordinate() << L",\n";
-      file << L"      \"month\": " << unitNew.getMonth() << L",\n";
-      file << L"      \"year\": " << unitNew.getYear() << L",\n";
-      file << L"      \"originUnit\": " << unitNew.getOriginUnit() << L",\n";
-      file << L"      \"weight\": " << unitNew.getWeight() << L",\n";
-      file << L"      \"capacityWalk\": " << unitNew.getCapacityWalk() << L",\n";
-      file << L"      \"capacityRide\": " << unitNew.getCapacityRide() << L",\n";
-      file << L"      \"capacityFly\": " << unitNew.getCapacityFly() << L",\n";
-      file << L"      \"capacitySwim\": " << unitNew.getCapacitySwim() << L",\n";
-      file << L"      \"flags\": [";
-      const auto& flags = unitNew.getFlags();
-      for (size_t j = 0; j < flags.size(); ++j)
-      {
-        if (j > 0) file << L", ";
-        file << L"\"" << JsonUtils::escapeJsonString(flags[j]) << L"\"";
-      }
-      file << L"],\n";
-      file << L"      \"items\": {";
-      const auto& itemCounts = unitNew.getItems();
-      size_t itemIndex = 0;
-      for (const auto& [itemToken, itemAmount] : itemCounts)
-      {
-        if (itemIndex > 0) file << L", ";
-        file << L"\"" << JsonUtils::escapeJsonString(itemToken) << L"\": " << itemAmount;
-        ++itemIndex;
-      }
-      file << L"},\n";
-      file << L"      \"skills\": [";
-      const auto& skills = unitNew.getSkills();
-      bool firstSkill = true;
-      for (const auto& [skillToken, days] : skills)
-      {
-        if (!firstSkill) file << L", ";
-        firstSkill = false;
-        const std::wstring skillText = skillToken + L" [" + skillToken + L"] " + std::to_wstring(days);
-        file << L"\"" << JsonUtils::escapeJsonString(skillText) << L"\"";
-      }
-      file << L"],\n";
-      file << L"      \"canStudySkills\": [";
-      const auto& canStudySkills = unitNew.getCanStudySkillTokens();
-      for (size_t j = 0; j < canStudySkills.size(); ++j)
-      {
-        if (j > 0) file << L", ";
-        file << L"\"" << JsonUtils::escapeJsonString(canStudySkills[j]) << L"\"";
-      }
-      file << L"],\n";
-      file << L"      \"warnings\": [";
-      const auto& warnings = unitNew.getWarnings();
-      for (size_t j = 0; j < warnings.size(); ++j)
-      {
-        if (j > 0) file << L", ";
-        file << L"\"" << JsonUtils::escapeJsonString(warnings[j]) << L"\"";
-      }
-      file << L"]\n";
-      file << L"    }";
-    }
-    file << L"\n  ],\n";
     file << L"  \"events\": [\n";
 
     const EventRepository& eventRepo = appData.eventRepository();
@@ -1480,7 +1405,7 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
         int number = 0, factionNumber = 0, structureId = 0, x = 0, y = 0, z = 1, month = 0, year = 0, weight = 0;
         int capacityWalk = 0, capacityRide = 0, capacityFly = 0, capacitySwim = 0;
         bool onGuard = false;
-        std::wstring name;
+        std::wstring name, combatMagicSkill;
         std::vector<std::wstring> flags, skillStrings, canStudySkills, orders;
         std::map<std::wstring, int> skills;
         std::map<std::wstring, int> itemCounts;
@@ -1525,6 +1450,7 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
           itemCounts = parseJsonStringIntMap(fieldValue);
         }
         if (extractObjectFieldValue(L"skills", fieldValue))      skillStrings = parseJsonStringArray(fieldValue);
+        if (extractObjectFieldValue(L"combatMagicSkill", fieldValue)) parseJsonString(fieldValue, combatMagicSkill);
         if (extractObjectFieldValue(L"canStudySkills", fieldValue)) canStudySkills = parseJsonStringArray(fieldValue);
         if (extractObjectFieldValue(L"orders", fieldValue))      orders = parseJsonStringArray(fieldValue);
         if (extractObjectFieldValue(L"onGuard", fieldValue))     parseJsonBool(fieldValue, onGuard);
@@ -1571,6 +1497,10 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
         appData.unitRepository().add(number, name, factionNumber, structureId, x, y, z, flags, itemCounts,
                                     weight, capacityWalk, capacityRide, capacityFly,
                                     capacitySwim, skills, month, year);
+        if (Unit* loadedUnit = appData.unitRepository().findByNumber(number))
+        {
+          loadedUnit->setCombatMagicSkill(std::move(combatMagicSkill));
+        }
         if (!orders.empty())
         {
           if (Unit* loadedUnit = appData.unitRepository().findByNumber(number))
@@ -1592,139 +1522,6 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
             loadedUnit->setOnGuard(true);
           }
         }
-        pos = objEnd + 1;
-      }
-    }
-
-    // Parse unitNews after loading standard units.
-    // This block reads the additional UnitNew entries created after the main game units.
-    std::wstring unitNewsArray;
-    if (extractTopLevelArrayContent(content, L"\"unitNews\"", unitNewsArray))
-    {
-      size_t pos = 0;
-      while (true)
-      {
-        size_t objStart = unitNewsArray.find(L'{', pos);
-        if (objStart == std::wstring::npos)
-          break;
-        size_t objEnd = findMatchingCloseBrace(unitNewsArray, objStart);
-        if (objEnd == std::wstring::npos)
-          break;
-
-        std::wstring obj = unitNewsArray.substr(objStart + 1, objEnd - objStart - 1);
-
-        int number = 0;
-        int structureId = 0;
-        int futureStructureId = 0;
-        int x = 0;
-        int y = 0;
-        int z = 1;
-        int month = 0;
-        int year = 0;
-        int originalUnit = 0;
-        int weight = 0;
-        int capacityWalk = 0;
-        int capacityRide = 0;
-        int capacityFly = 0;
-        int capacitySwim = 0;
-        std::wstring name;
-        std::vector<std::wstring> flags;
-        std::vector<std::wstring> canStudySkills;
-        std::vector<std::wstring> warnings;
-        std::map<std::wstring, int> skills;
-        std::map<std::wstring, int> itemCounts;
-
-        auto extractObjectFieldValue = [&obj](const std::wstring& key, std::wstring& value) -> bool
-        {
-          const std::wstring token = L"\"" + key + L"\"";
-          const size_t keyPos = obj.find(token);
-          if (keyPos == std::wstring::npos)
-          {
-            return false;
-          }
-
-          const size_t colonPos = obj.find(L':', keyPos + token.size());
-          if (colonPos == std::wstring::npos)
-          {
-            return false;
-          }
-
-          value = extractFieldValue(obj, colonPos);
-          return true;
-        };
-
-        std::wstring fieldValue;
-        if (extractObjectFieldValue(L"number", fieldValue)) parseJsonNumber(fieldValue, number);
-        if (extractObjectFieldValue(L"name", fieldValue)) parseJsonString(fieldValue, name);
-        if (extractObjectFieldValue(L"structureId", fieldValue)) parseJsonNumber(fieldValue, structureId);
-        if (extractObjectFieldValue(L"futureStructureId", fieldValue)) parseJsonNumber(fieldValue, futureStructureId);
-        if (extractObjectFieldValue(L"x", fieldValue)) parseJsonNumber(fieldValue, x);
-        if (extractObjectFieldValue(L"y", fieldValue)) parseJsonNumber(fieldValue, y);
-        if (extractObjectFieldValue(L"z", fieldValue)) parseJsonNumber(fieldValue, z);
-        if (extractObjectFieldValue(L"month", fieldValue)) parseJsonNumber(fieldValue, month);
-        if (extractObjectFieldValue(L"year", fieldValue)) parseJsonNumber(fieldValue, year);
-        if (extractObjectFieldValue(L"originUnit", fieldValue)) parseJsonNumber(fieldValue, originalUnit);
-        if (extractObjectFieldValue(L"weight", fieldValue)) parseJsonNumber(fieldValue, weight);
-        if (extractObjectFieldValue(L"capacityWalk", fieldValue)) parseJsonNumber(fieldValue, capacityWalk);
-        if (extractObjectFieldValue(L"capacityRide", fieldValue)) parseJsonNumber(fieldValue, capacityRide);
-        if (extractObjectFieldValue(L"capacityFly", fieldValue)) parseJsonNumber(fieldValue, capacityFly);
-        if (extractObjectFieldValue(L"capacitySwim", fieldValue)) parseJsonNumber(fieldValue, capacitySwim);
-        if (extractObjectFieldValue(L"flags", fieldValue)) flags = parseJsonStringArray(fieldValue);
-        if (extractObjectFieldValue(L"items", fieldValue)) itemCounts = parseJsonStringIntMap(fieldValue);
-        if (extractObjectFieldValue(L"skills", fieldValue))
-        {
-          std::vector<std::wstring> skillStrings = parseJsonStringArray(fieldValue);
-          static const std::wregex skillDetailPattern(L"(\\[([^\\]]+)\\]\\s+)?(\\d+)");
-          for (const std::wstring& skillString : skillStrings)
-          {
-            std::wsmatch skillMatch;
-            if (std::regex_search(skillString, skillMatch, skillDetailPattern))
-            {
-              std::wstring token;
-              int days = 0;
-              size_t bracketStart = skillString.find(L"[");
-              if (bracketStart != std::wstring::npos)
-              {
-                size_t bracketEnd = skillString.find(L"]", bracketStart);
-                if (bracketEnd != std::wstring::npos)
-                {
-                  token = skillString.substr(bracketStart + 1, bracketEnd - bracketStart - 1);
-                }
-              }
-              size_t lastNumberStart = skillString.find_last_not_of(L"0123456789");
-              if (lastNumberStart != std::wstring::npos && lastNumberStart + 1 < skillString.size())
-              {
-                std::wstring daysStr = skillString.substr(lastNumberStart + 1);
-                parseJsonNumber(daysStr, days);
-              }
-              if (!token.empty() && days > 0)
-              {
-                std::transform(token.begin(), token.end(), token.begin(),
-                               [](wchar_t ch) { return static_cast<wchar_t>(towupper(ch)); });
-                skills[token] = days;
-              }
-            }
-          }
-        }
-        if (extractObjectFieldValue(L"canStudySkills", fieldValue)) canStudySkills = parseJsonStringArray(fieldValue);
-        if (extractObjectFieldValue(L"warnings", fieldValue)) warnings = parseJsonStringArray(fieldValue);
-
-        appData.unitNewRepository().add(number, name, structureId, x, y, z, flags, itemCounts,
-                                        weight, capacityWalk, capacityRide, capacityFly,
-                                        capacitySwim, skills, month, year, originalUnit);
-        if (UnitNew* loadedUnitNew = appData.unitNewRepository().findByNumberAndCoordinates(number, x, y, z))
-        {
-          loadedUnitNew->setFutureStructureId(futureStructureId);
-          if (!canStudySkills.empty())
-          {
-            loadedUnitNew->setCanStudySkillTokens(std::move(canStudySkills));
-          }
-          for (const std::wstring& warning : warnings)
-          {
-            loadedUnitNew->addWarning(warning);
-          }
-        }
-
         pos = objEnd + 1;
       }
     }

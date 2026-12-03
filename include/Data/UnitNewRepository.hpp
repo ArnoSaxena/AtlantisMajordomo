@@ -39,7 +39,7 @@
 * the same unitNumber within the repository.
 *
 * **Lifecycle and Clearing Constraints**:
-* UnitNew entities are generated only by order simulations (FORM orders).
+* UnitNew entities are generated only from FORM orders, including after loading.
 * This repository must be cleared:
 * - When a new report is loaded that covers a later period than the current one
 * - When order simulation is rebuilt for a new game month
@@ -47,7 +47,7 @@
 *
 * The clear() method is called by OrderBusinessLogic::rebuildUnitNewRepositoryFromOrders()
 * and by ReportRepository::addFromFile() when a later report is loaded.
-* UnitNew entities are ephemeral and should never persist across these operations.
+* UnitNew entities are ephemeral and are not serialized.
 */
 class UnitNewRepository
 {

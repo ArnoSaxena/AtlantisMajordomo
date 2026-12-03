@@ -31,6 +31,7 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 #include "Data/BattleRepository.hpp"
 #include "Data/EventRepository.hpp"
@@ -817,6 +818,7 @@ void Report::parseRegions(RegionRepository& regionRepository,
   // Matches "Capacity: 15/15/15/0." — captures the four slash-separated capacity values
   // representing walking, riding, flying, and swimming load limits respectively.
   std::wregex capacityPattern(L"Capacity:\\s*(\\d+)\\s*/\\s*(\\d+)\\s*/\\s*(\\d+)\\s*/\\s*(\\d+)\\s*\\.");
+  std::wregex combatSpellPattern(L"Combat spell:\\s*[^\\[]*\\[([^\\]]+)\\]", std::regex_constants::icase);
   // Matches the first line of a structure entry, which begins with a "+" marker.
   // Captures everything after the "+" as the raw structure header text.
   std::wregex structureEntryStartPattern(L"^\\s*\\+\\s+(.+)$");
@@ -924,6 +926,7 @@ void Report::parseRegions(RegionRepository& regionRepository,
   };
 
   bool inBattleSection = false;
+  std::set<std::tuple<int, int, int>> reportedRegionCoordinates;
 
   for (std::size_t index = 0; index < lines_.size(); ++index)
   {
@@ -1074,6 +1077,7 @@ void Report::parseRegions(RegionRepository& regionRepository,
             foundRegions_++;
           }
         }
+        reportedRegionCoordinates.emplace(xCoord, yCoord, zCoord);
         DebugLog(L"Report::parseRegions() - upsert done, total found=" + std::to_wstring(foundRegions_));
 
         auto getCurrentParsedRegion = [&]() -> Region*
@@ -1753,6 +1757,7 @@ void Report::parseRegions(RegionRepository& regionRepository,
               std::vector<std::wstring> parsedFlags;
               std::map<std::wstring, int> parsedItemCounts;
               std::map<std::wstring, int> parsedSkills;
+              std::wstring parsedCombatMagicSkill;
               std::vector<std::wstring> parsedCanStudySkillTokens;
 
               for (const std::wstring& token : StringUtils::splitByComma(flagsSource))
@@ -1896,6 +1901,13 @@ void Report::parseRegions(RegionRepository& regionRepository,
                 }
               }
 
+              std::wsmatch combatSpellMatch;
+              if (std::regex_search(unitEntryText, combatSpellMatch, combatSpellPattern))
+              {
+                parsedCombatMagicSkill = StringUtils::toUpper(
+                  StringUtils::trimWhitespace(StringUtils::trimBom(combatSpellMatch[1].str())));
+              }
+
               unitRepository.addOrUpdateIfLater(unitNumber,
                                                 unitName,
                                                 parsedFactionNumber,
@@ -1919,6 +1931,7 @@ void Report::parseRegions(RegionRepository& regionRepository,
               {
                 if (parsedUnit->getYear() == year_ && parsedUnit->getMonth() == month_)
                 {
+                  parsedUnit->setCombatMagicSkill(std::move(parsedCombatMagicSkill));
                   parsedUnit->setCanStudySkillTokens(std::move(parsedCanStudySkillTokens));
                 }
               }
@@ -1950,6 +1963,44 @@ void Report::parseRegions(RegionRepository& regionRepository,
       }
     }
   }
+
+  for (const auto& coordinates : reportedRegionCoordinates)
+  {
+    const int xCoord = std::get<0>(coordinates);
+    const int yCoord = std::get<1>(coordinates);
+    const int zCoord = std::get<2>(coordinates);
+    const Region* region = regionRepository.findByCoordinates(xCoord, yCoord, zCoord);
+    if (region == nullptr || region->getMonth() != month_ || region->getYear() != year_)
+    {
+      continue;
+    }
+
+    std::vector<int> staleStructureIds;
+    for (const Structure* structure : structureRepository.findByCoordinates(xCoord, yCoord, zCoord))
+    {
+      if (structure == nullptr ||
+          structure->getStructureId() > shipStructureIdThreshold ||
+          structure->getYear() > year_ ||
+          (structure->getYear() == year_ && structure->getMonth() >= month_))
+      {
+        continue;
+      }
+
+      staleStructureIds.push_back(structure->getStructureId());
+    }
+
+    for (const int structureId : staleStructureIds)
+    {
+      if (!structureRepository.removeByIdAndCoordinates(structureId, xCoord, yCoord, zCoord))
+      {
+        DebugLog(L"Report::parseRegions() - failed to remove stale structure "
+                 + std::to_wstring(structureId) + L" at ("
+                 + std::to_wstring(xCoord) + L"," + std::to_wstring(yCoord)
+                 + L"," + std::to_wstring(zCoord) + L")");
+      }
+    }
+  }
+
   DebugLog(L"Report::parseRegions() - done, foundRegions=" + std::to_wstring(foundRegions_)
            + L", visitedRegions=" + std::to_wstring(visitedRegions_));
 }

@@ -31,8 +31,9 @@ class AppData;
 /**
 * @brief Handles serialization and deserialization of AppData to/from files.
 *
-* Provides functionality to save the complete application state (all repositories)
-* to a JSON file and load it back.
+* Saves application data to a JSON file and restores it. Formed units are
+* derived from saved orders and are not serialized. Legacy formed-unit snapshots
+* are ignored. Loading FORM orders requires a valid latest report period.
 */
 class DataSerializer
 {

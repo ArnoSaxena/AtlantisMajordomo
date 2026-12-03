@@ -75,11 +75,15 @@ void syncOrderRepositoryForSavedUnit(AppData& appData,
 									 int originUnitNumber,
 									 bool recalculateAfterOrdersValues = true);
 
-// Rebuilds FORM NEW preview entries from all current unit orders.
-void rebuildUnitNewRepositoryFromOrders(const UnitRepository& unitRepository,
-											UnitNewRepository& unitNewRepository,
-											int currentMonth,
-											int currentYear);
+// Rebuilds tracked orders and current-period FORM previews after loading.
+// Throws if FORM orders cannot be associated with a valid report period.
+void rebuildOrderStateAfterLoad(AppData& appData);
+
+// Rebuilds FORM NEW preview entries from current unit orders; false on a duplicate.
+bool rebuildUnitNewRepositoryFromOrders(const UnitRepository& unitRepository,
+                                        UnitNewRepository& unitNewRepository,
+                                        int currentMonth,
+                                        int currentYear);
 
 // Returns the next available unit number for a FORM order at the given coordinates.
 int computeNextNewUnitNumber(AppData* appData, int x, int y, int z);

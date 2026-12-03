@@ -38,6 +38,7 @@
 #include "Data/EventRepository.hpp"
 #include "Data/ItemRepository.hpp"
 #include "Data/ReportRepository.hpp"
+#include "Data/Skill.hpp"
 #include "Data/SkillRepository.hpp"
 #include "Data/StructInfoRepository.hpp"
 
@@ -317,6 +318,62 @@ TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService reca
   REQUIRE(unit != nullptr);
   std::wstring name = unit->getUnitNameAfterOrders();
   CHECK(!name.empty());
+}
+
+TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService applies a valid COMBAT magic skill order")
+{
+  Unit* unit = createUnit(101, 1);
+  REQUIRE(unit != nullptr);
+  skills.addLevel(L"FIRE", L"fire", 1);
+  Skill* fire = skills.findByIdentifier(L"FIRE");
+  REQUIRE(fire != nullptr);
+  fire->setMagic(true);
+  unit->setSkills({ { L"FIRE", 30 } });
+  unit->setOrders({ L"@COMBAT fire" });
+
+  CommandSimulationService::recalculateAfterOrdersValues(appData);
+
+  CHECK(unit->getCombatMagicSkill() == L"FIRE");
+}
+
+TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService ignores COMBAT orders for skills the unit does not know")
+{
+  Unit* unit = createUnit(101, 1);
+  REQUIRE(unit != nullptr);
+  skills.addLevel(L"FIRE", L"fire", 1);
+  Skill* fire = skills.findByIdentifier(L"FIRE");
+  REQUIRE(fire != nullptr);
+  fire->setMagic(true);
+  unit->setOrders({ L"COMBAT FIRE" });
+
+  CommandSimulationService::recalculateAfterOrdersValues(appData);
+
+  CHECK(unit->getCombatMagicSkill().empty());
+}
+
+TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService restores the original combat spell when its order is removed")
+{
+  Unit* unit = createUnit(101, 1);
+  REQUIRE(unit != nullptr);
+  skills.addLevel(L"FIRE", L"fire", 1);
+  skills.addLevel(L"ICE", L"ice", 1);
+  Skill* fire = skills.findByIdentifier(L"FIRE");
+  Skill* ice = skills.findByIdentifier(L"ICE");
+  REQUIRE(fire != nullptr);
+  REQUIRE(ice != nullptr);
+  fire->setMagic(true);
+  ice->setMagic(true);
+  unit->setSkills({ { L"FIRE", 30 }, { L"ICE", 30 } });
+  unit->setCombatMagicSkill(L"FIRE");
+  unit->setOrders({ L"COMBAT ICE" });
+
+  CommandSimulationService::recalculateAfterOrdersValues(appData);
+  REQUIRE(unit->getCombatMagicSkill() == L"ICE");
+
+  unit->setOrders({});
+  CommandSimulationService::recalculateAfterOrdersValues(appData);
+
+  CHECK(unit->getCombatMagicSkill() == L"FIRE");
 }
 
 TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService recalculateAfterOrdersValues updates new unit derived fields")

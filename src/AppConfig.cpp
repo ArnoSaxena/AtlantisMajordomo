@@ -29,12 +29,14 @@
 #include "AppConfig.hpp"
 #include "DebugLog.hpp"
 #include "Function/JsonUtils.hpp"
+#include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 
 #include <algorithm>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -250,6 +252,20 @@ bool AppConfig::load()
     DebugLog(L"AppConfig::load() - leaderMages: " + normalized);
   }
 
+  bool hasTaxPerMan = false;
+  std::wstring configuredTaxPerMan;
+  if (JsonUtils::extractJsonFieldValue(content, L"taxPerMan", configuredTaxPerMan))
+  {
+    int parsedTaxPerMan = 0;
+    if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(configuredTaxPerMan), parsedTaxPerMan))
+    {
+      throw std::invalid_argument("Config entry 'taxPerMan' must be a positive integer.");
+    }
+    setTaxPerMan(parsedTaxPerMan);
+    hasTaxPerMan = true;
+    DebugLog(L"AppConfig::load() - taxPerMan: " + std::to_wstring(taxPerMan_));
+  }
+
   bool hasFlyingShipsCsv = false;
   std::wstring configuredFlyingShipsCsv;
   if (JsonUtils::extractJsonStringField(content, L"flyingShipsCsv", configuredFlyingShipsCsv))
@@ -412,7 +428,7 @@ bool AppConfig::load()
     DebugLog(L"AppConfig::load() - colours block NOT found in config");
   }
 
-  if (!hasColoursBlock || !hasRegionsBlock || !hasPeasantsBlock || !hasRoadEntry || !hasStructureMarkerEntry || !hasGuardedRegionBorderEntry || !hasMainFactionUnitTextEntry || !hasOtherFactionUnitTextEntry || !hasAlternateUnitRowBackgroundEntry || !hasMainWindowWidth || !hasMainWindowHeight || !hasMapHexWidth || !hasUiSizeMode || !hasExportOrdersFolder || !hasDataFilePath || !hasOnlyLeaderCanTeach || !hasLeaderMages || !hasFlyingShipsCsv || !hasFullMonthOrdersCsv || !hasMagicSkillTriggersCsv)
+  if (!hasColoursBlock || !hasRegionsBlock || !hasPeasantsBlock || !hasRoadEntry || !hasStructureMarkerEntry || !hasGuardedRegionBorderEntry || !hasMainFactionUnitTextEntry || !hasOtherFactionUnitTextEntry || !hasAlternateUnitRowBackgroundEntry || !hasMainWindowWidth || !hasMainWindowHeight || !hasMapHexWidth || !hasUiSizeMode || !hasExportOrdersFolder || !hasDataFilePath || !hasOnlyLeaderCanTeach || !hasLeaderMages || !hasTaxPerMan || !hasFlyingShipsCsv || !hasFullMonthOrdersCsv || !hasMagicSkillTriggersCsv)
   {
     DebugLog(L"AppConfig::load() - missing fields detected, re-saving config with defaults");
     save();
@@ -444,6 +460,7 @@ bool AppConfig::save() const
   file << L"  \"mapHexSizeMode\": \"" << JsonUtils::escapeJsonString(mapHexSizeMode_) << L"\",\n";
   file << L"  \"onlyLeaderCanTeach\": " << (onlyLeaderCanTeach_ ? L"true" : L"false") << L",\n";
   file << L"  \"leaderMages\": " << (leaderMages_ ? L"true" : L"false") << L",\n";
+  file << L"  \"taxPerMan\": " << taxPerMan_ << L",\n";
   file << L"  \"flyingShipsCsv\": \"" << JsonUtils::escapeJsonString(flyingShipsCsv_) << L"\",\n";
   file << L"  \"fullMonthOrdersCsv\": \"" << JsonUtils::escapeJsonString(fullMonthOrdersCsv_) << L"\",\n";
   file << L"  \"magicSkillTriggersCsv\": \"" << JsonUtils::escapeJsonString(magicSkillTriggersCsv_) << L"\",\n";
@@ -651,6 +668,20 @@ bool AppConfig::getOnlyLeaderCanTeach() const
 bool AppConfig::getLeaderMages() const
 {
   return leaderMages_;
+}
+
+int AppConfig::getTaxPerMan() const
+{
+  return taxPerMan_;
+}
+
+void AppConfig::setTaxPerMan(int taxPerMan)
+{
+  if (taxPerMan <= 0)
+  {
+    throw std::invalid_argument("Config entry 'taxPerMan' must be a positive integer.");
+  }
+  taxPerMan_ = taxPerMan;
 }
 
 void AppConfig::setOnlyLeaderCanTeach(bool onlyLeaderCanTeach)
@@ -904,6 +935,7 @@ void AppConfig::applyDefaults()
   mapHexSizeMode_ = L"Medium";
   onlyLeaderCanTeach_ = false;
   leaderMages_ = true;
+  taxPerMan_ = 50;
   flyingShipsCsv_.clear();
   fullMonthOrdersCsv_ = L"ADVANCE, BUILD, ENTERTAIN, MOVE, PILLAGE, PRODUCE, SAIL, STUDY, TAX, TEACH, WORK";
   magicSkillTriggersCsv_ = L"a mage with this skill, a mage with, forms of magic, allows a mage";

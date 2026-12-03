@@ -37,7 +37,7 @@
 #define NOMINMAX
 #endif
 
-#include "GUI/MainWindowWin.hpp"
+#include "GUI/Win32/MainWindowWin.hpp"
 #include <windows.h>
 
 namespace
@@ -145,8 +145,6 @@ int WINAPI wWinMain(
   _In_     LPWSTR    /*cmdLine*/,
   _In_     int       showCmd)
 {
-  InitDebug();
-  DebugLog(L"Application started");
   int appResult = 0;
 
   SetUnhandledExceptionFilter(topLevelExceptionFilter);
@@ -154,10 +152,14 @@ int WINAPI wWinMain(
 
   try
   {
+    StartupSplashScreen startupSplash(instance);
+    InitDebug();
+    DebugLog(L"Application started");
+
     AppData&  appData = AppData::getInstance();
     MainWindow window;
 
-    if (!window.create(instance, appData))
+    if (!window.create(instance, appData, startupSplash))
     {
       LPCWSTR errorMessage {L"Failed to create the main window."};
       DebugLog(std::wstring(errorMessage));
@@ -196,22 +198,24 @@ int WINAPI wWinMain(
 }
 
 // ============================================================================
-// Linux / Qt build
+// Qt build
 // ============================================================================
 #else
 
-#include "GUI/MainWindowQt.hpp"
+#include "GUI/Qt/MainWindowQt.hpp"
 
 #include <QApplication>
+#include <QEventLoop>
+#include <QHBoxLayout>
 #include <QIcon>
+#include <QLabel>
 #include <QMessageBox>
+#include <QScreen>
 #include <QString>
+#include <QWidget>
 
 int main(int argc, char* argv[])
 {
-  InitDebug();
-  DebugLog(L"Application started");
-
   int appResult = 0;
 
   QApplication app(argc, argv);
@@ -240,9 +244,42 @@ int main(int argc, char* argv[])
 
   try
   {
+    QWidget startupSplash(nullptr, Qt::SplashScreen);
+    startupSplash.setWindowTitle(MainWindow::kAboutAppName);
+    startupSplash.setFixedSize(640, 280);
+    auto* splashLayout = new QHBoxLayout(&startupSplash);
+    splashLayout->setContentsMargins(16, 16, 16, 16);
+    splashLayout->setSpacing(16);
+    auto* splashIcon = new QLabel(&startupSplash);
+    splashIcon->setPixmap(app.windowIcon().pixmap(64, 64));
+    splashIcon->setAlignment(Qt::AlignTop);
+    splashLayout->addWidget(splashIcon);
+    auto* splashText = new QLabel(
+      QString("%1\n\n%2\n\nVersion %3\n\nStarting up and loading reports...")
+        .arg(MainWindow::kAboutAppName)
+        .arg(MainWindow::kAboutDescription)
+        .arg(MainWindow::kAboutVersion),
+      &startupSplash);
+    splashText->setWordWrap(true);
+    splashText->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    splashLayout->addWidget(splashText, 1);
+    if (QScreen* screen = QApplication::primaryScreen())
+    {
+      startupSplash.move(screen->availableGeometry().center() - startupSplash.rect().center());
+    }
+    startupSplash.show();
+    QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+
+    InitDebug();
+    DebugLog(L"Application started");
+
     AppData& appData = AppData::getInstance();
     MainWindow window(appData);
-    window.show();
+    QObject::connect(&window, &MainWindow::startupFinished, &window, [&window, &startupSplash]() {
+      window.show();
+      window.repaint();
+      startupSplash.close();
+    });
     appResult = app.exec();
     DebugLog(L"Application finished gracefully");
   }

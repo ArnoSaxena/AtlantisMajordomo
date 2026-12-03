@@ -124,12 +124,43 @@ bool OrderRepository::removeOrdersForUnit(int issuingUnitNumber, bool fromNewUni
             }),
         unitOrders.end());
 
+    const bool removed = unitOrders.size() != oldSize;
     if (unitOrders.empty())
     {
         orders_.erase(it);
     }
 
-    return unitOrders.size() != oldSize;
+    return removed;
+}
+
+bool OrderRepository::removeNewUnitOrdersAtCoordinates(
+    int issuingUnitNumber, int xCoordinate, int yCoordinate, int zCoordinate)
+{
+    auto it = orders_.find(issuingUnitNumber);
+    if (it == orders_.end())
+    {
+        return false;
+    }
+
+    auto& unitOrders = it->second;
+    const auto oldSize = unitOrders.size();
+    unitOrders.erase(
+        std::remove_if(unitOrders.begin(), unitOrders.end(),
+            [xCoordinate, yCoordinate, zCoordinate](const Order& order)
+            {
+                return order.getFromNewUnit() &&
+                       order.getXCoordinate() == xCoordinate &&
+                       order.getYCoordinate() == yCoordinate &&
+                       order.getZCoordinate() == zCoordinate;
+            }),
+        unitOrders.end());
+
+    const bool removed = unitOrders.size() != oldSize;
+    if (unitOrders.empty())
+    {
+        orders_.erase(it);
+    }
+    return removed;
 }
 
 void OrderRepository::clear()

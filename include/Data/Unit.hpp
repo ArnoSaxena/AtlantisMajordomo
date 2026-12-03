@@ -79,6 +79,8 @@ public:
   virtual int getCapacitySwim() const;
   virtual const std::map<std::wstring, int>& getSkills() const;
   const std::map<std::wstring, int>& getSkillsAfterOrders() const;
+  virtual const std::wstring& getCombatMagicSkill() const;
+  const std::wstring& getOriginalCombatMagicSkill() const;
   virtual const std::vector<std::wstring>& getCanStudySkillTokens() const;
   virtual const std::vector<std::wstring>& getOrders() const;
   const std::vector<std::wstring>& getWarnings() const;
@@ -109,6 +111,9 @@ public:
   void setCapacitySwim(int capacitySwim);
   void setSkills(std::map<std::wstring, int> skills);
   void setSkillsAfterOrders(std::map<std::wstring, int> skillsAfterOrders);
+  virtual void setCombatMagicSkill(std::wstring combatMagicSkill);
+  void setCombatMagicSkillAfterOrders(std::wstring combatMagicSkill);
+  void resetCombatMagicSkillAfterOrders();
   virtual void setCanStudySkillTokens(std::vector<std::wstring> canStudySkillTokens);
   virtual void setOrders(std::vector<std::wstring> orders);
   void setMonth(int month);
@@ -144,6 +149,8 @@ private:
   int                       capacitySwim_ { 0 };
   std::map<std::wstring, int> skills_;
   std::map<std::wstring, int> skillsAfterOrders_;
+  std::wstring              originalCombatMagicSkill_;
+  std::wstring              combatMagicSkill_;
   std::vector<std::wstring> canStudySkillTokens_;
   std::vector<std::wstring> orders_;
   std::vector<std::wstring> warnings_;

@@ -22,10 +22,13 @@
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
 #pragma once
 
+#include "Function/UnitSearchUtils.hpp"
+
 #include <string>
 #include <vector>
 
 class AppData;
+class Region;
 
 namespace TradeTaxUtils
 {
@@ -54,6 +57,27 @@ struct ResourceRow
   RowSeverity severity { RowSeverity::Green };
 };
 
+struct TaxingUnitRow
+{
+  int men { 0 };
+  UnitSearchUtils::UnitSelectionTarget target;
+  std::wstring unitName;
+  int factionNumber { 0 };
+  std::wstring factionName;
+};
+
+struct TaxReport
+{
+  std::wstring summaryText;
+  std::vector<TaxingUnitRow> taxingUnits;
+};
+
 std::vector<TaxRow> buildTaxRows(const AppData& appData);
 std::vector<ResourceRow> buildResourceRows(const AppData& appData);
+
+// Taxers are people in main-faction units with TAX orders, using their after-orders inventory.
+// Maximum/potential taxers use the configured positive taxPerMan amount.
+// Additional taxers needed exclude already assigned people and cannot be negative.
+TaxReport buildTaxReport(const AppData& appData, const Region& region);
+std::wstring buildTaxReportText(const AppData& appData, const Region& region);
 }

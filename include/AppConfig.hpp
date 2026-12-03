@@ -155,6 +155,16 @@ public:
     bool getLeaderMages() const;
 
     /**
+    * @brief Gets silver collected per taxing person (default 50).
+    */
+    int getTaxPerMan() const;
+
+    /**
+    * @brief Sets silver collected per taxing person; nonpositive values throw.
+    */
+    void setTaxPerMan(int taxPerMan);
+
+    /**
     * @brief Gets configured flying ship tokens as CSV.
     */
     const std::wstring& getFlyingShipsCsv() const;
@@ -290,6 +300,7 @@ private:
     std::wstring mapHexSizeMode_ { L"Medium" };
     bool onlyLeaderCanTeach_ { false };
     bool leaderMages_ { true };
+    int taxPerMan_ { 50 };
   std::wstring flyingShipsCsv_;
   std::wstring fullMonthOrdersCsv_;
   std::wstring magicSkillTriggersCsv_;
