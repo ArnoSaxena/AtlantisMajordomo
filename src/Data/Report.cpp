@@ -724,6 +724,44 @@ void Report::parseAtlantisHeader()
   DebugLog(L"Report::parseAtlantisHeader() - done");
 }
 
+UnitFlags Report::parseUnitFlags(const std::wstring& remainder, bool onGuard, bool ownUnit)
+{
+  UnitFlags flags;
+  flags.guard = onGuard;
+  if (!ownUnit) return flags;
+  flags.reveal = UnitFlags::Reveal::NoArgument;
+  flags.consume = UnitFlags::Consume::NoArgument;
+  flags.spoils = UnitFlags::Spoils::All;
+
+  for (const std::wstring& token : StringUtils::splitByComma(remainder))
+  {
+    const std::size_t end = token.find_first_of(L"[.;");
+    if (end != std::wstring::npos && token[end] == L'[') break;
+    const std::wstring flag = StringUtils::trimWhitespace(StringUtils::trimBom(token.substr(0, end)));
+
+    if (flag == L"avoiding") flags.avoid = true;
+    else if (flag == L"behind") flags.behind = true;
+    else if (flag == L"holding") flags.hold = true;
+    else if (flag == L"receiving no aid") flags.noaid = true;
+    else if (flag == L"won't cross water") flags.nocross = true;
+    else if (flag == L"sharing") flags.share = true;
+    else if (flag == L"revealing unit") flags.reveal = UnitFlags::Reveal::Unit;
+    else if (flag == L"revealing faction") flags.reveal = UnitFlags::Reveal::Faction;
+    else if (flag == L"consuming unit's food") flags.consume = UnitFlags::Consume::Unit;
+    else if (flag == L"consuming faction's food") flags.consume = UnitFlags::Consume::Faction;
+    else if (flag == L"weightless battle spoils") flags.spoils = UnitFlags::Spoils::None;
+    else if (flag == L"walking battle spoils") flags.spoils = UnitFlags::Spoils::Walk;
+    else if (flag == L"riding battle spoils") flags.spoils = UnitFlags::Spoils::Ride;
+    else if (flag == L"flying battle spoils") flags.spoils = UnitFlags::Spoils::Fly;
+    else if (flag == L"swimming battle spoils") flags.spoils = UnitFlags::Spoils::Swim;
+    else if (flag == L"sailing battle spoils") flags.spoils = UnitFlags::Spoils::Sail;
+
+    if (end != std::wstring::npos) break;
+  }
+
+  return flags;
+}
+
 void Report::parseRegions(RegionRepository& regionRepository,
                           UnitRepository& unitRepository,
                           StructureRepository& structureRepository,
@@ -1717,6 +1755,9 @@ void Report::parseRegions(RegionRepository& regionRepository,
                 remainder = StringUtils::trimWhitespace(StringUtils::trimBom(parsedFactionMatch[3].str()));
               }
 
+              const bool ownUnit = unitEntryText[0] == L'*';
+              const UnitFlags reportedUnitFlags = parseUnitFlags(remainder, onGuard, ownUnit);
+
               // Validate/create faction in repository
               if (parsedFactionNumber > 0)
               {
@@ -1754,7 +1795,6 @@ void Report::parseRegions(RegionRepository& regionRepository,
                 flagsSource = flagsSource.substr(0, weightPos);
               }
 
-              std::vector<std::wstring> parsedFlags;
               std::map<std::wstring, int> parsedItemCounts;
               std::map<std::wstring, int> parsedSkills;
               std::wstring parsedCombatMagicSkill;
@@ -1817,15 +1857,6 @@ void Report::parseRegions(RegionRepository& regionRepository,
                   continue;
                 }
 
-                if (token.find(L':') != std::wstring::npos)
-                {
-                  continue;
-                }
-
-                if (!cleaned.empty() && cleaned != L"none")
-                {
-                  parsedFlags.push_back(cleaned);
-                }
               }
 
               const std::size_t skillsPos = unitEntryText.find(L"Skills:");
@@ -1908,14 +1939,18 @@ void Report::parseRegions(RegionRepository& regionRepository,
                   StringUtils::trimWhitespace(StringUtils::trimBom(combatSpellMatch[1].str())));
               }
 
-              unitRepository.addOrUpdateIfLater(unitNumber,
+              const Unit* existingUnit = unitRepository.findByNumber(unitNumber);
+              const bool fillSamePeriodOwnFlags = ownUnit && existingUnit != nullptr &&
+                year_ == existingUnit->getYear() && month_ == existingUnit->getMonth() &&
+                existingUnit->getFlags().reveal == UnitFlags::Reveal::Unset;
+
+              const bool updated = unitRepository.addOrUpdateIfLater(unitNumber,
                                                 unitName,
                                                 parsedFactionNumber,
                                                 parsedStructureId,
                                                 xCoord,
                                                 yCoord,
                                                 zCoord,
-                                                std::move(parsedFlags),
                                                 std::move(parsedItemCounts),
                                                 parsedWeight,
                                                 capacityWalk,
@@ -1925,12 +1960,24 @@ void Report::parseRegions(RegionRepository& regionRepository,
                                                 std::move(parsedSkills),
                                                 month_,
                                                 year_,
-                                                onGuard);
+                                                reportedUnitFlags);
+
+              if (!updated)
+              {
+                DebugLog(L"Report::parseRegions() - failed to store unit "
+                         + std::to_wstring(unitNumber) + L": " + unitRepository.getLastError());
+                continue;
+              }
 
               if (Unit* parsedUnit = unitRepository.findByNumber(unitNumber))
               {
                 if (parsedUnit->getYear() == year_ && parsedUnit->getMonth() == month_)
                 {
+                  if (fillSamePeriodOwnFlags)
+                  {
+                    parsedUnit->setFlags(reportedUnitFlags);
+                    parsedUnit->setFlagsAfterOrders(reportedUnitFlags);
+                  }
                   parsedUnit->setCombatMagicSkill(std::move(parsedCombatMagicSkill));
                   parsedUnit->setCanStudySkillTokens(std::move(parsedCanStudySkillTokens));
                 }
@@ -2069,7 +2116,7 @@ void Report::parseBattles(BattleRepository& battleRepository,
       return;
     }
 
-    unitRepository.add(unitId, unitName, 0, 0, 0, 0, 1, {}, {}, 0, 0, 0, 0, 0, {}, month, year);
+    unitRepository.add(unitId, unitName, 0, 0, 0, 0, 1, {}, 0, 0, 0, 0, 0, {}, month, year);
   };
 
   auto storeBattle = [&](const std::vector<std::wstring>& battleLines)

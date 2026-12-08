@@ -81,6 +81,7 @@ public:
 
   bool exists(const fs::path& path, bool& result) const override
   {
+    if (failExists) return false;
     result = directories.find(path) != directories.end() || isRegularFilePath(path);
     return true;
   }
@@ -122,6 +123,7 @@ public:
 
   bool remove(const fs::path& path) override
   {
+    actions.push_back(L"remove:" + path.filename().wstring());
     if (failRemove) return false;
     textFiles.erase(path);
     binaryFiles.erase(path);
@@ -131,6 +133,7 @@ public:
 
   bool rename(const fs::path& source, const fs::path& destination) override
   {
+    actions.push_back(L"rename:" + source.filename().wstring());
     if (failRename || directories.find(destination.parent_path()) == directories.end())
     {
       return false;
@@ -152,6 +155,23 @@ public:
       foundSource = true;
     }
     return foundSource;
+  }
+
+  bool copyFile(const fs::path& source, const fs::path& destination) override
+  {
+    if (failCopyFile || directories.find(destination.parent_path()) == directories.end() ||
+        !isRegularFilePath(source))
+    {
+      return false;
+    }
+    if (source == destination) return true;
+    const auto textFile = textFiles.find(source);
+    if (textFile != textFiles.end()) textFiles[destination] = textFile->second;
+    else textFiles.erase(destination);
+    const auto binaryFile = binaryFiles.find(source);
+    if (binaryFile != binaryFiles.end()) binaryFiles[destination] = binaryFile->second;
+    else binaryFiles.erase(destination);
+    return true;
   }
 
   bool createDirectories(const fs::path& path) override
@@ -188,8 +208,21 @@ public:
   {
     if (failReadBinaryFile) return false;
     const auto file = binaryFiles.find(path);
-    if (file == binaryFiles.end()) return false;
-    content = file->second;
+    if (file != binaryFiles.end())
+    {
+      content = file->second;
+      return true;
+    }
+    const auto textFile = textFiles.find(path);
+    if (textFile == textFiles.end()) return false;
+    std::string binaryContent;
+    binaryContent.reserve(textFile->second.size());
+    for (wchar_t character : textFile->second)
+    {
+      if (static_cast<unsigned long>(character) > 0x7fUL) return false;
+      binaryContent.push_back(static_cast<char>(character));
+    }
+    content.swap(binaryContent);
     return true;
   }
 
@@ -197,6 +230,7 @@ public:
   {
     if (failWriteBinaryFile || directories.find(path.parent_path()) == directories.end()) return false;
     binaryFiles[path] = content;
+    textFiles[path] = std::wstring(content.begin(), content.end());
     return true;
   }
 
@@ -208,9 +242,12 @@ public:
   std::set<fs::path> directories;
   std::map<fs::path, std::wstring> textFiles;
   std::map<fs::path, std::string> binaryFiles;
+  std::vector<std::wstring> actions;
   bool failListDirectory { false };
+  bool failExists { false };
   bool failRemove { false };
   bool failRename { false };
+  bool failCopyFile { false };
   bool failCreateDirectories { false };
   bool failReadTextFile { false };
   bool failWriteTextFile { false };
@@ -229,6 +266,112 @@ void addReport(MockFileOperations& fileOperations,
     L"Atlantis Report For:\nFaction Name\n" + date + L"\n";
   fileOperations.binaryFiles[reportPath] = binaryContents;
 }
+}
+
+TEST_CASE("An existing local engine folder is recognized without changing its contents")
+{
+  MockFileOperations fileOperations;
+  const fs::path folder = L"LocalEngine";
+  fileOperations.directories.insert(folder);
+  fileOperations.binaryFiles[folder / L"game.out"] = "existing game";
+
+  const auto status = LocalEngineRunUtils::localFolderStatus(folder, fileOperations);
+
+  CHECK(status == LocalEngineRunUtils::LocalFolderStatus::Existing);
+  CHECK(fileOperations.binaryFiles.at(folder / L"game.out") == "existing game");
+}
+
+TEST_CASE("A missing local engine folder needs preparation")
+{
+  MockFileOperations fileOperations;
+
+  const auto status = LocalEngineRunUtils::localFolderStatus(L"LocalEngine", fileOperations);
+
+  CHECK(status == LocalEngineRunUtils::LocalFolderStatus::Missing);
+  CHECK(fileOperations.directories.empty());
+}
+
+TEST_CASE("A file at the local engine folder path cannot be activated")
+{
+  MockFileOperations fileOperations;
+  fileOperations.binaryFiles[L"LocalEngine"] = "not a folder";
+
+  const auto status = LocalEngineRunUtils::localFolderStatus(L"LocalEngine", fileOperations);
+
+  CHECK(status == LocalEngineRunUtils::LocalFolderStatus::Unavailable);
+}
+
+TEST_CASE("Local engine folder lookup failures are reported")
+{
+  MockFileOperations fileOperations;
+  fileOperations.failExists = true;
+
+  const auto status = LocalEngineRunUtils::localFolderStatus(L"LocalEngine", fileOperations);
+
+  CHECK(status == LocalEngineRunUtils::LocalFolderStatus::Unavailable);
+}
+
+TEST_CASE("Local engine orders are copied beside the selected engine")
+{
+  MockFileOperations fileOperations;
+  const fs::path engineFolder = L"engine";
+  fileOperations.directories.insert(engineFolder);
+  fileOperations.binaryFiles[L"export.ord"] = "new orders";
+  fileOperations.binaryFiles[engineFolder / L"orders.4"] = "old orders";
+  fs::path destination;
+
+  const bool copied = LocalEngineRunUtils::copyOrders(
+    engineFolder / L"engine.exe", L"export.ord", 4, destination, fileOperations);
+
+  REQUIRE(copied);
+  CHECK(destination == engineFolder / L"orders.4");
+  CHECK(fileOperations.binaryFiles.at(destination) == "new orders");
+}
+
+TEST_CASE("Local engine orders already at the destination are reused")
+{
+  MockFileOperations fileOperations;
+  const fs::path engineFolder = L"engine";
+  fileOperations.directories.insert(engineFolder);
+  const fs::path source = engineFolder / L"orders.4";
+  fileOperations.binaryFiles[source] = "orders";
+  fs::path destination;
+
+  const bool copied = LocalEngineRunUtils::copyOrders(
+    engineFolder / L"engine.exe", source, 4, destination, fileOperations);
+
+  REQUIRE(copied);
+  CHECK(destination == source);
+  CHECK(fileOperations.binaryFiles.at(source) == "orders");
+}
+
+TEST_CASE("Local engine orders require a selected engine folder")
+{
+  MockFileOperations fileOperations;
+  fileOperations.binaryFiles[L"export.ord"] = "orders";
+  fs::path destination;
+
+  const bool copied = LocalEngineRunUtils::copyOrders(
+    fs::path {}, L"export.ord", 4, destination, fileOperations);
+
+  CHECK_FALSE(copied);
+  CHECK(destination.empty());
+}
+
+TEST_CASE("Local engine orders report copy failures")
+{
+  MockFileOperations fileOperations;
+  const fs::path engineFolder = L"engine";
+  fileOperations.directories.insert(engineFolder);
+  fileOperations.binaryFiles[L"export.ord"] = "orders";
+  fileOperations.failCopyFile = true;
+  fs::path destination;
+
+  const bool copied = LocalEngineRunUtils::copyOrders(
+    engineFolder / L"engine.exe", L"export.ord", 4, destination, fileOperations);
+
+  CHECK_FALSE(copied);
+  CHECK(destination.empty());
 }
 
 TEST_CASE("LocalEngineSettingsUtils settingsPath returns correct filename")
@@ -636,7 +779,146 @@ TEST_CASE("LocalEngineRunUtils prepareRun reports malformed player turn data")
 
   const auto status = LocalEngineRunUtils::prepareRun(engineFolder / L"game.in", fileOperations);
 
-  CHECK(status == LocalEngineRunUtils::RunStatus::PreparationError);
+  CHECK(status == LocalEngineRunUtils::RunStatus::PlayerStateError);
+}
+
+TEST_CASE("Local run updates matching order factions before rotating outputs")
+{
+  MockFileOperations files;
+  const fs::path folder = L"engine";
+  files.directories.insert(folder);
+  files.binaryFiles[folder / L"players.out"] =
+    "TurnNumber: 7\r\nFaction: 3\r\nName: \xc3\xa9\r\nLastOrders: 9\r\n"
+    "Faction: 4\r\nLastOrders: 2\r\nFaction: 5\r\nLastOrders: 0";
+  files.textFiles[folder / L"order.3"] = L"orders";
+  files.textFiles[folder / L"orders.5"] = L"orders";
+  files.textFiles[folder / L"stale.in"] = L"old input";
+  files.textFiles[folder / L"game.out"] = L"game";
+
+  const auto status = LocalEngineRunUtils::prepareRun(folder / L"engine.exe", files);
+
+  REQUIRE(status == LocalEngineRunUtils::RunStatus::Success);
+  CHECK(files.binaryFiles.at(folder / L"players.in") ==
+    "TurnNumber: 7\r\nFaction: 3\r\nName: \xc3\xa9\r\nLastOrders: 7\r\n"
+    "Faction: 4\r\nLastOrders: 2\r\nFaction: 5\r\nLastOrders: 7");
+  REQUIRE_FALSE(files.actions.empty());
+  const std::wstring firstAction = files.actions.front();
+  CHECK(firstAction == L"rename:players.out.tmp");
+}
+
+TEST_CASE("Local run leaves factions without order files unchanged")
+{
+  MockFileOperations files;
+  const fs::path folder = L"engine";
+  files.directories.insert(folder);
+  files.binaryFiles[folder / L"players.out"] =
+    "TurnNumber: 4\nFaction: 3\nLastOrders: 1\nFaction: 4\nLastOrders: 2\n";
+
+  const auto status = LocalEngineRunUtils::prepareRun(folder / L"engine.exe", files);
+
+  REQUIRE(status == LocalEngineRunUtils::RunStatus::Success);
+  CHECK(files.binaryFiles.at(folder / L"players.in") ==
+        "TurnNumber: 4\nFaction: 3\nLastOrders: 1\nFaction: 4\nLastOrders: 2\n");
+}
+
+TEST_CASE("Local run rejects an order file without a matching faction before rotating")
+{
+  MockFileOperations files;
+  const fs::path folder = L"engine";
+  files.directories.insert(folder);
+  const std::string original = "TurnNumber: 7\nFaction: 4\nLastOrders: 3\n";
+  files.binaryFiles[folder / L"players.out"] = original;
+  files.textFiles[folder / L"orders.3"] = L"orders";
+  files.textFiles[folder / L"game.in"] = L"previous input";
+
+  const auto status = LocalEngineRunUtils::prepareRun(folder / L"engine.exe", files);
+
+  CHECK(status == LocalEngineRunUtils::RunStatus::PlayerStateError);
+  CHECK(files.binaryFiles.at(folder / L"players.out") == original);
+  CHECK(files.textFiles.at(folder / L"game.in") == L"previous input");
+  CHECK(files.actions.empty());
+}
+
+TEST_CASE("Local run rejects a matching faction without LastOrders before rotating")
+{
+  MockFileOperations files;
+  const fs::path folder = L"engine";
+  files.directories.insert(folder);
+  files.binaryFiles[folder / L"players.out"] =
+    "TurnNumber: 7\nFaction: 3\nName: Test\nFaction: 4\nLastOrders: 2\n";
+  files.textFiles[folder / L"orders.3"] = L"orders";
+
+  const auto status = LocalEngineRunUtils::prepareRun(folder / L"engine.exe", files);
+
+  CHECK(status == LocalEngineRunUtils::RunStatus::PlayerStateError);
+  CHECK(files.isRegularFilePath(folder / L"players.out"));
+  CHECK(files.actions.empty());
+}
+
+TEST_CASE("Local run preserves output and input files if atomic replacement fails")
+{
+  MockFileOperations files;
+  const fs::path folder = L"engine";
+  files.directories.insert(folder);
+  const std::string original = "TurnNumber: 7\nFaction: 3\nLastOrders: 2\n";
+  files.binaryFiles[folder / L"players.out"] = original;
+  files.textFiles[folder / L"orders.3"] = L"orders";
+  files.textFiles[folder / L"game.in"] = L"previous input";
+  files.failRename = true;
+
+  const auto status = LocalEngineRunUtils::prepareRun(folder / L"engine.exe", files);
+
+  CHECK(status == LocalEngineRunUtils::RunStatus::PlayerStateError);
+  CHECK(files.binaryFiles.at(folder / L"players.out") == original);
+  CHECK(files.textFiles.at(folder / L"game.in") == L"previous input");
+  CHECK_FALSE(files.isRegularFilePath(folder / L"players.out.tmp"));
+}
+
+TEST_CASE("Local run does not overwrite a pre-existing temporary player file")
+{
+  MockFileOperations files;
+  const fs::path folder = L"engine";
+  files.directories.insert(folder);
+  files.binaryFiles[folder / L"players.out"] = "TurnNumber: 7\nFaction: 3\nLastOrders: 2\n";
+  files.binaryFiles[folder / L"players.out.tmp"] = "existing data";
+  files.textFiles[folder / L"orders.3"] = L"orders";
+
+  const auto status = LocalEngineRunUtils::prepareRun(folder / L"engine.exe", files);
+
+  CHECK(status == LocalEngineRunUtils::RunStatus::PlayerStateError);
+  CHECK(files.binaryFiles.at(folder / L"players.out.tmp") == "existing data");
+  CHECK(files.actions.empty());
+}
+
+TEST_CASE("Local run rejects an invalid current turn before rotating")
+{
+  MockFileOperations files;
+  const fs::path folder = L"engine";
+  files.directories.insert(folder);
+  files.binaryFiles[folder / L"players.out"] = "TurnNumber: invalid\nFaction: 3\nLastOrders: 2\n";
+  files.textFiles[folder / L"orders.3"] = L"orders";
+  files.textFiles[folder / L"game.in"] = L"previous input";
+
+  const auto status = LocalEngineRunUtils::prepareRun(folder / L"engine.exe", files);
+
+  CHECK(status == LocalEngineRunUtils::RunStatus::PlayerStateError);
+  CHECK(files.textFiles.at(folder / L"game.in") == L"previous input");
+  CHECK(files.actions.empty());
+}
+
+TEST_CASE("Local run rejects order files when player output is missing")
+{
+  MockFileOperations files;
+  const fs::path folder = L"engine";
+  files.directories.insert(folder);
+  files.textFiles[folder / L"orders.3"] = L"orders";
+  files.textFiles[folder / L"game.in"] = L"previous input";
+
+  const auto status = LocalEngineRunUtils::prepareRun(folder / L"engine.exe", files);
+
+  CHECK(status == LocalEngineRunUtils::RunStatus::PlayerStateError);
+  CHECK(files.textFiles.at(folder / L"game.in") == L"previous input");
+  CHECK(files.actions.empty());
 }
 
 TEST_CASE("LocalEngineRunUtils finalizeRun returns ReportNotFound for non-existent engine folder")

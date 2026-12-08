@@ -24,7 +24,6 @@
 #endif
 #include "GUI/Win32/MapTabContent.hpp"
 #include "GUI/Win32/MapTabContent_private.hpp"
-#include "GUI/Common/MapLayoutPolicy.hpp"
 #include "Function/MapUtils.hpp"
 
 #include "AppConfig.hpp"
@@ -49,6 +48,7 @@
 #include "Function/OrderBusinessLogic.hpp"
 #include "Function/OrderParsingUtils.hpp"
 #include "Function/OrderWarningService.hpp"
+#include "Function/RegionDetailsUtils.hpp"
 #include "GUI/Common/ReadOnlyPopupService.hpp"
 #include "Function/SkillFormattingUtils.hpp"
 #include "Function/StringUtils.hpp"
@@ -435,7 +435,7 @@ GuardWedgeStyle resolveGuardWedgeStyle(const AppData& appData,
   for (std::size_t unitIndex = 0; unitIndex < units.size(); ++unitIndex)
   {
     const Unit& unit = units.at(unitIndex);
-    if (!unit.isOnGuard() ||
+    if (!unit.getFlagsAfterOrders().guard ||
         unit.getXCoordinate() != region.getXCoordinate() ||
         unit.getYCoordinate() != region.getYCoordinate() ||
         unit.getZCoordinate() != region.getZCoordinate())
@@ -733,6 +733,7 @@ void MapTabContent::recalculateVisibleMap()
   visibleRegions_.clear();
   availableZLevels_.clear();
   hasMapBounds_ = false;
+  horizontalWrap_.reset();
 
   if (!appData_ || !appConfig_)
   {
@@ -805,55 +806,19 @@ void MapTabContent::recalculateVisibleMap()
     return;
   }
 
-  bool leftRolloverDiscovered = false;
-  bool rightRolloverDiscovered = false;
   for (const Region* region : zRegions)
   {
-    if (!region)
+    const auto wrap = MapUtils::findHorizontalWrap(
+      region->getXCoordinate(), region->getYCoordinate(), region->getRegionReport());
+    if (wrap && minX >= wrap->minX && maxX <= wrap->maxX)
     {
-      continue;
-    }
-
-    for (const auto& direction : region->getExitDirections())
-    {
-      if (MapUtils::isWestDirection(direction) && region->getXCoordinate() <= minX + 1)
-      {
-        for (const Region* candidate : zRegions)
-        {
-          if (!candidate)
-          {
-            continue;
-          }
-          if (candidate->getXCoordinate() >= maxX - 1 &&
-              std::abs(candidate->getYCoordinate() - region->getYCoordinate()) <= 2)
-          {
-            leftRolloverDiscovered = true;
-            break;
-          }
-        }
-      }
-
-      if (MapUtils::isEastDirection(direction) && region->getXCoordinate() >= maxX - 1)
-      {
-        for (const Region* candidate : zRegions)
-        {
-          if (!candidate)
-          {
-            continue;
-          }
-          if (candidate->getXCoordinate() <= minX + 1 &&
-              std::abs(candidate->getYCoordinate() - region->getYCoordinate()) <= 2)
-          {
-            rightRolloverDiscovered = true;
-            break;
-          }
-        }
-      }
+      horizontalWrap_ = wrap;
+      break;
     }
   }
 
-  const int leftPaddingColumns = leftRolloverDiscovered ? 0 : 3;
-  const int rightPaddingColumns = rightRolloverDiscovered ? 0 : 3;
+  const int leftPaddingColumns = 3;
+  const int rightPaddingColumns = 3;
 
   mapMinX_ = minX;
   mapMaxX_ = maxX;
@@ -885,41 +850,32 @@ void MapTabContent::recalculateVisibleMap()
 
     RegionVisual visual;
     visual.region = region;
+    visual.displayX = region->getXCoordinate();
     visual.center = { centerX, centerY };
     visual.polygon = MapUtils::buildHexagonPolygon(centerX, centerY, hexWidth);
     visibleRegions_.push_back(visual);
     maxCenterY = (std::max)(maxCenterY, centerY);
   }
 
-  // Mirror the right-edge regions into the left padding columns so wrapped map
-  // rendering shows real region tiles instead of empty placeholders.
-  if (MapLayoutPolicy::shouldMirrorRightEdgeRegions(minX, maxX, mapLeftPaddingColumns_))
+  if (horizontalWrap_)
   {
     for (const Region* region : zRegions)
     {
-      if (!region)
+      for (const int displayX : MapUtils::wrappedVisualColumns(
+             region->getXCoordinate(), minX, maxX, leftPaddingColumns, rightPaddingColumns, horizontalWrap_))
       {
-        continue;
+        const int mapColumn = displayX - minX + leftPaddingColumns;
+        const double mapRow = static_cast<double>(region->getYCoordinate() - minY) / 2.0;
+        const int centerX = kMargin + mapColumn * columnStep + (hexWidth / 2);
+        const int centerY = kMargin + static_cast<int>(std::lround(mapRow * rowStep)) + (hexHeight / 2);
+
+        RegionVisual wrappedVisual;
+        wrappedVisual.region = region;
+        wrappedVisual.displayX = displayX;
+        wrappedVisual.center = { centerX, centerY };
+        wrappedVisual.polygon = MapUtils::buildHexagonPolygon(centerX, centerY, hexWidth);
+        visibleRegions_.push_back(wrappedVisual);
       }
-
-      const int wrappedLeftX = region->getXCoordinate() - (maxX - minX + 1);
-      if (wrappedLeftX < (minX - mapLeftPaddingColumns_) || wrappedLeftX >= minX)
-      {
-        continue;
-      }
-
-      const int mapColumn = (wrappedLeftX - minX) + leftPaddingColumns;
-      const double mapRow = static_cast<double>(region->getYCoordinate() - minY) / 2.0;
-
-      const int centerX = kMargin + mapColumn * columnStep + (hexWidth / 2);
-      const int centerY = kMargin + static_cast<int>(std::lround(mapRow * rowStep)) + (hexHeight / 2);
-
-      RegionVisual wrappedVisual;
-      wrappedVisual.region = region;
-      wrappedVisual.center = { centerX, centerY };
-      wrappedVisual.polygon = MapUtils::buildHexagonPolygon(centerX, centerY, hexWidth);
-      visibleRegions_.push_back(wrappedVisual);
-      maxCenterY = (std::max)(maxCenterY, centerY);
     }
   }
 
@@ -1079,30 +1035,8 @@ void MapTabContent::drawMovePath(HDC memoryDc) const
   HPEN arrowTipBorderPen = CreatePen(PS_SOLID, 2, borderColor);
   HBRUSH arrowBrush = CreateSolidBrush(arrowColor);
 
-  for (std::size_t index = 0; index + 1 < movePathCoordinates_.size(); ++index)
+  const auto drawSegment = [&](POINT startCenter, POINT endCenter)
   {
-    const int startX = movePathCoordinates_[index].first;
-    const int startY = movePathCoordinates_[index].second;
-    const int endX = movePathCoordinates_[index + 1].first;
-    const int endY = movePathCoordinates_[index + 1].second;
-    POINT startCenter { 0, 0 };
-    POINT endCenter { 0, 0 };
-    for (const RegionVisual& visual : visibleRegions_)
-    {
-      if (visual.region && visual.region->getXCoordinate() == startX && visual.region->getYCoordinate() == startY)
-      {
-        startCenter = visual.center;
-      }
-      if (visual.region && visual.region->getXCoordinate() == endX && visual.region->getYCoordinate() == endY)
-      {
-        endCenter = visual.center;
-      }
-    }
-    if ((startCenter.x == 0 && startCenter.y == 0) || (endCenter.x == 0 && endCenter.y == 0))
-    {
-      continue;
-    }
-
     startCenter.x -= scrollX_;
     startCenter.y -= scrollY_;
     endCenter.x -= scrollX_;
@@ -1162,6 +1096,21 @@ void MapTabContent::drawMovePath(HDC memoryDc) const
       SelectObject(memoryDc, oldPen);
       SelectObject(memoryDc, oldBrush);
     }
+  };
+
+  std::vector<MapUtils::MapVisualCoordinate> coordinates;
+  coordinates.reserve(visibleRegions_.size());
+  for (const auto& visual : visibleRegions_)
+  {
+    coordinates.push_back({ visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.displayX });
+  }
+  for (std::size_t index = 0; index + 1 < movePathCoordinates_.size(); ++index)
+  {
+    for (const auto& segment : MapUtils::findMovePathVisualSegments(
+           coordinates, movePathCoordinates_[index], movePathCoordinates_[index + 1], horizontalWrap_))
+    {
+      drawSegment(visibleRegions_[segment.first].center, visibleRegions_[segment.second].center);
+    }
   }
 
   DeleteObject(arrowPen);
@@ -1195,7 +1144,6 @@ void MapTabContent::drawSelectedRegionBorder(HDC memoryDc) const
       point.y -= scrollY_;
     }
     Polygon(memoryDc, translated.data(), static_cast<int>(translated.size()));
-    break;
   }
   SelectObject(memoryDc, oldBrush);
   SelectObject(memoryDc, oldPen);
@@ -1379,7 +1327,7 @@ void MapTabContent::drawEmptyHexes(HDC memoryDc) const
     {
       continue;
     }
-    const int xCoordinate = visual.region->getXCoordinate();
+    const int xCoordinate = visual.displayX;
     const int yCoordinate = visual.region->getYCoordinate();
     occupiedCoordinates.emplace(xCoordinate, yCoordinate);
     if (!hasCoordinateParity)
@@ -1792,7 +1740,8 @@ bool MapTabContent::hitTestMapCoordinate(POINT pointInMapClient, int& xCoordinat
 
       if (inside)
       {
-        xCoordinate = MapUtils::wrapMapXCoordinate(x, mapMinX_, mapMaxX_);
+        xCoordinate = horizontalWrap_
+          ? MapUtils::wrapMapXCoordinate(x, horizontalWrap_->minX, horizontalWrap_->maxX) : x;
         yCoordinate = y;
         return true;
       }
@@ -2043,11 +1992,7 @@ void MapTabContent::updateHoverTooltip(POINT pointInMapClient, const Region& reg
     return;
   }
 
-  hoverRegionText_ = L"Hover: " + MapUtils::formatCoordinates(
-    region.getXCoordinate(),
-    region.getYCoordinate(),
-    region.getZCoordinate()
-  );
+  hoverRegionText_ = RegionDetailsUtils::buildRegionHoverText(region);
   SetWindowTextW(hoverRegionLabel_, hoverRegionText_.c_str());
 }
 

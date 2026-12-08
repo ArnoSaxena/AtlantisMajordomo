@@ -177,6 +177,7 @@ private slots:
     // -----------------------------------------------------------------------
     // Context menus — wired in 7.8
     // -----------------------------------------------------------------------
+    void onUnitsListContextMenuRequested(const QPoint& pos);
     void onOrdersEditorContextMenuRequested(const QPoint& pos);
     void onUnitSkillsContextMenuRequested(const QPoint& pos);
     void onUnitWarningsContextMenuRequested(const QPoint& pos);
@@ -310,6 +311,8 @@ private:
     void clearUnitsList();
     void updateSelectedUnitFromList();
     void updateSelectedUnitDetailsByNumber(int unitNumber);
+    void updateUnitMovePath(const std::vector<std::wstring>& originOrders, int newUnitNumber,
+                            int x, int y, int z);
     void clearSelectedUnitDetails();
     void sortUnitsListByColumn(int columnIndex, bool ascending);
     void updateUnitsListSortHeaderMarkers();

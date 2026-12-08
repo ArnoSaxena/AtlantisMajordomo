@@ -29,6 +29,24 @@
 namespace
 {
 
+class MockHoverRegion : public Region
+{
+public:
+  MockHoverRegion() : Region(0, 0, 1, L"", L"", false, L"", L"", L"", 0) {}
+
+  int getXCoordinate() const override { return x; }
+  int getYCoordinate() const override { return y; }
+  int getZCoordinate() const override { return z; }
+  const std::wstring& getRegionType() const override { return type; }
+  const std::wstring& getPeasantType() const override { return peasantType; }
+
+  int x { 10 };
+  int y { 20 };
+  int z { 1 };
+  std::wstring type { L"forest" };
+  std::wstring peasantType { L"elf" };
+};
+
 class MockItemRepository : public ItemRepository
 {
 public:
@@ -81,6 +99,46 @@ struct RegionDetailsUtilsAppDataFixture
 };
 
 } // namespace
+
+TEST_CASE("Region hover text includes terrain and known peasant type", "[RegionDetailsUtils]")
+{
+  MockHoverRegion region;
+  region.z = 2;
+
+  const std::wstring text = RegionDetailsUtils::buildRegionHoverText(region);
+
+  CHECK(text == L"Hover: (10,20,2) forest, elf");
+}
+
+TEST_CASE("Region hover text omits an unknown peasant type", "[RegionDetailsUtils]")
+{
+  MockHoverRegion region;
+  region.peasantType = L"unknown";
+
+  const std::wstring text = RegionDetailsUtils::buildRegionHoverText(region);
+
+  CHECK(text == L"Hover: (10,20) forest");
+}
+
+TEST_CASE("Region hover text omits an empty peasant type", "[RegionDetailsUtils]")
+{
+  MockHoverRegion region;
+  region.peasantType.clear();
+
+  const std::wstring text = RegionDetailsUtils::buildRegionHoverText(region);
+
+  CHECK(text == L"Hover: (10,20) forest");
+}
+
+TEST_CASE("Region hover text handles a known peasant type without terrain", "[RegionDetailsUtils]")
+{
+  MockHoverRegion region;
+  region.type.clear();
+
+  const std::wstring text = RegionDetailsUtils::buildRegionHoverText(region);
+
+  CHECK(text == L"Hover: (10,20) elf");
+}
 
 TEST_CASE("RegionDetailsUtils builds settlement summary text with the requested line break", "[RegionDetailsUtils]")
 {

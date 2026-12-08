@@ -75,6 +75,10 @@ void syncOrderRepositoryForSavedUnit(AppData& appData,
 									 int originUnitNumber,
 									 bool recalculateAfterOrdersValues = true);
 
+// Adds a rename to an origin unit or its FORM block and reruns the order simulation.
+bool addUnitRenameOrder(AppData& appData, int originUnitNumber, int formUnitNumber,
+                        const std::wstring& name);
+
 // Rebuilds tracked orders and current-period FORM previews after loading.
 // Throws if FORM orders cannot be associated with a valid report period.
 void rebuildOrderStateAfterLoad(AppData& appData);

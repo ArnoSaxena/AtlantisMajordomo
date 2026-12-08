@@ -515,6 +515,26 @@ void syncOrderRepositoryForSavedUnit(AppData& appData,
     }
 }
 
+bool addUnitRenameOrder(AppData& appData, int originUnitNumber, int formUnitNumber,
+                        const std::wstring& name)
+{
+    Unit* unit = appData.unitRepository().findByNumber(originUnitNumber);
+    if (!unit)
+    {
+        return false;
+    }
+    auto orders = unit->getOrders();
+    if (!OrderParsingUtils::appendNameUnitOrder(orders, formUnitNumber, name))
+    {
+        return false;
+    }
+    unit->setOrders(std::move(orders));
+    syncOrderRepositoryForSavedUnit(appData, originUnitNumber, false);
+    CommandSimulationService::recalculateAfterOrdersValues(appData);
+    OrderWarningService::runForMainFaction(appData);
+    return true;
+}
+
 void rebuildOrderStateAfterLoad(AppData& appData)
 {
     int month = 0;

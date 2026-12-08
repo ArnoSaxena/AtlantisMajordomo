@@ -49,6 +49,7 @@ constexpr int kFactionNameEditId = 10007;
 constexpr int kPlayerNumberEditId = 10008;
 constexpr int kOrdersEditId = 10009;
 constexpr int kMainFactionEditId = 10010;
+constexpr int kEnginePathEditId = 10011;
 
 std::wstring directoryFromFilePath(const std::wstring& filePath)
 {
@@ -175,7 +176,7 @@ bool LocalEngineTabContent::create(HWND ownerWindow,
     12, 48, 60, 24, panel_, nullptr, instance_, nullptr);
 
   pathEdit_ = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_LEFT | ES_AUTOHSCROLL,
-    80, 44, 260, 24, panel_, nullptr, instance_, nullptr);
+    80, 44, 260, 24, panel_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kEnginePathEditId)), instance_, nullptr);
 
   browseButton_ = CreateWindowExW(0, L"BUTTON", L"Browse", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
     350, 44, 90, 24, panel_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBrowseEngineButtonId)), instance_, nullptr);
@@ -274,7 +275,18 @@ bool LocalEngineTabContent::handleCommand(int id, int code)
   {
     if (SendMessageW(localCheck_, BM_GETCHECK, 0, 0) == BST_CHECKED)
     {
-      const int confirmResult = MessageBoxW(ownerWindow_, L"Prepare local?", L"Local Engine", MB_OKCANCEL | MB_ICONQUESTION);
+      const auto folder = std::filesystem::path(AppConfig::getExecutableDirectory()) / L"LocalEngine";
+      const auto status = LocalEngineRunUtils::localFolderStatus(folder);
+      if (status == LocalEngineRunUtils::LocalFolderStatus::Unavailable)
+      {
+        MessageBoxW(ownerWindow_, L"Unable to access the local engine folder.", L"Local Engine", MB_ICONERROR | MB_OK);
+        SendMessageW(localCheck_, BM_SETCHECK, BST_UNCHECKED, 0);
+        updateControls();
+        return true;
+      }
+      const wchar_t* prompt = status == LocalEngineRunUtils::LocalFolderStatus::Existing
+        ? L"Activate existing local setup?" : L"Prepare local?";
+      const int confirmResult = MessageBoxW(ownerWindow_, prompt, L"Local Engine", MB_OKCANCEL | MB_ICONQUESTION);
       if (confirmResult != IDOK)
       {
         SendMessageW(localCheck_, BM_SETCHECK, BST_UNCHECKED, 0);
@@ -282,7 +294,12 @@ bool LocalEngineTabContent::handleCommand(int id, int code)
         return true;
       }
 
-      prepareLocal();
+      if (!prepareLocal())
+      {
+        SendMessageW(localCheck_, BM_SETCHECK, BST_UNCHECKED, 0);
+        updateControls();
+        return true;
+      }
       loadSettings();
     }
 
@@ -317,6 +334,21 @@ bool LocalEngineTabContent::handleCommand(int id, int code)
   if (code == EN_CHANGE && (id == kFactionNameEditId || id == kPlayerNumberEditId || id == kOrdersEditId || id == kMainFactionEditId))
   {
     saveSettings();
+    return true;
+  }
+
+  if (id == kEnginePathEditId && code == EN_KILLFOCUS && appConfig_)
+  {
+    const std::wstring path = readWindowText(pathEdit_, MAX_PATH);
+    if (path != appConfig_->getLocalEnginePath())
+    {
+      appConfig_->setLocalEnginePath(path);
+      if (!appConfig_->save())
+      {
+        MessageBoxW(ownerWindow_, L"Unable to save the engine path.", L"Local Engine", MB_ICONWARNING | MB_OK);
+      }
+      loadSettings();
+    }
     return true;
   }
 
@@ -461,29 +493,25 @@ bool LocalEngineTabContent::copyOrdersToLocalEngineFolder(const std::wstring& so
                                                           std::wstring& copiedPath,
                                                           std::wstring& errorMessage) const
 {
+  if (processActive_)
+  {
+    errorMessage = L"Wait for the engine to finish before copying orders.";
+    return false;
+  }
   wchar_t selectedEnginePath[MAX_PATH] = {};
   if (pathEdit_)
   {
     SendMessageW(pathEdit_, WM_GETTEXT, MAX_PATH, reinterpret_cast<LPARAM>(selectedEnginePath));
   }
 
-  const std::filesystem::path selectedEngine(selectedEnginePath);
-  const std::filesystem::path localEngineFolder = selectedEngine.has_parent_path()
-    ? selectedEngine.parent_path()
-    : std::filesystem::path(defaultFolder_);
-  if (localEngineFolder.empty() || !std::filesystem::is_directory(localEngineFolder))
+  if (!selectedEnginePath[0])
   {
-    errorMessage = L"The selected local engine folder is not available.";
+    errorMessage = L"Select a local engine before copying orders.";
     return false;
   }
 
-  const std::filesystem::path destination = localEngineFolder / (L"orders." + std::to_wstring(factionNumber));
-  std::error_code copyError;
-  std::filesystem::copy_file(sourcePath,
-                             destination,
-                             std::filesystem::copy_options::overwrite_existing,
-                             copyError);
-  if (copyError)
+  std::filesystem::path destination;
+  if (!LocalEngineRunUtils::copyOrders(selectedEnginePath, sourcePath, factionNumber, destination))
   {
     errorMessage = L"Failed to copy orders into the local engine folder.";
     return false;
@@ -494,12 +522,18 @@ bool LocalEngineTabContent::copyOrdersToLocalEngineFolder(const std::wstring& so
   return true;
 }
 
-void LocalEngineTabContent::prepareLocal()
+bool LocalEngineTabContent::prepareLocal()
 {
   const std::filesystem::path localEngineDir = std::filesystem::path(AppConfig::getExecutableDirectory()) / L"LocalEngine";
   std::error_code ec;
-  std::filesystem::create_directory(localEngineDir, ec);
+  std::filesystem::create_directories(localEngineDir, ec);
+  if (ec || !std::filesystem::is_directory(localEngineDir, ec) || ec)
+  {
+    MessageBoxW(ownerWindow_, L"Unable to create or open the local engine folder.", L"Local Engine", MB_ICONERROR | MB_OK);
+    return false;
+  }
   defaultFolder_ = localEngineDir.wstring();
+  return true;
 }
 
 void LocalEngineTabContent::updateControls()
@@ -542,7 +576,11 @@ void LocalEngineTabContent::browseEnginePath()
   {
     SetWindowTextW(pathEdit_, filePath.c_str());
     appConfig_->setLocalEnginePath(filePath);
-    appConfig_->save();
+    if (!appConfig_->save())
+    {
+      MessageBoxW(ownerWindow_, L"Unable to save the engine path.", L"Local Engine", MB_ICONWARNING | MB_OK);
+    }
+    loadSettings();
   }
 }
 
@@ -568,36 +606,23 @@ void LocalEngineTabContent::browseOrdersPath()
     return;
   }
 
-  if (defaultFolder_.empty())
-  {
-    SetWindowTextW(ordersEdit_, filePath.c_str());
-    return;
-  }
-
-  wchar_t playerNumberText[8] = {};
-  if (playerNumberEdit_)
-  {
-    SendMessageW(playerNumberEdit_, WM_GETTEXT, 8, reinterpret_cast<LPARAM>(playerNumberText));
-  }
-
-  if (playerNumberText[0] == L'\0')
+  BOOL translated = FALSE;
+  const UINT playerNumber = GetDlgItemInt(panel_, kPlayerNumberEditId, &translated, FALSE);
+  if (!translated || playerNumber == 0)
   {
     MessageBoxW(ownerWindow_, L"Enter a player number before selecting orders.", L"Local Engine", MB_ICONWARNING | MB_OK);
     return;
   }
 
-  const std::filesystem::path destination = std::filesystem::path(defaultFolder_) / (L"orders." + std::wstring(playerNumberText));
-
-  std::error_code copyEc;
-  std::filesystem::copy_file(filePath, destination, std::filesystem::copy_options::overwrite_existing, copyEc);
-  if (copyEc)
+  std::wstring destination;
+  std::wstring errorMessage;
+  if (!copyOrdersToLocalEngineFolder(filePath, static_cast<int>(playerNumber), destination, errorMessage))
   {
-    MessageBoxW(ownerWindow_, L"Failed to copy orders file into the local engine folder.", L"Local Engine", MB_ICONERROR | MB_OK);
+    MessageBoxW(ownerWindow_, errorMessage.c_str(), L"Local Engine", MB_ICONERROR | MB_OK);
     return;
   }
 
-  SetWindowTextW(ordersEdit_, destination.wstring().c_str());
-  saveSettings();
+  SetWindowTextW(ordersEdit_, destination.c_str());
 }
 
 void LocalEngineTabContent::clearLocalFolder()
@@ -708,7 +733,10 @@ void LocalEngineTabContent::runEngine()
   const auto preparation = LocalEngineRunUtils::prepareRun(selectedEnginePath);
   if (preparation != LocalEngineRunUtils::RunStatus::Success)
   {
-    MessageBoxW(ownerWindow_, L"Unable to prepare the local engine files.", L"Local Engine", MB_ICONERROR | MB_OK);
+    const wchar_t* message = preparation == LocalEngineRunUtils::RunStatus::PlayerStateError
+      ? L"Unable to update player output for the order files. Check the turn number, faction entries, and file access."
+      : L"Unable to prepare the local engine files.";
+    MessageBoxW(ownerWindow_, message, L"Local Engine", MB_ICONERROR | MB_OK);
     return;
   }
 
@@ -789,22 +817,39 @@ void LocalEngineTabContent::loadSettings()
     return;
   }
 
-  LocalEngineSettingsUtils::Settings settings;
-  if (!LocalEngineSettingsUtils::load(selectedEnginePath, settings))
+  std::error_code error;
+  const bool settingsExist = std::filesystem::exists(
+    LocalEngineSettingsUtils::settingsPath(selectedEnginePath), error);
+  if (error)
+  {
+    MessageBoxW(ownerWindow_, L"Unable to check local engine settings.", L"Local Engine", MB_ICONERROR | MB_OK);
+    return;
+  }
+  if (!settingsExist)
   {
     return;
   }
 
+  LocalEngineSettingsUtils::Settings settings;
+  if (!LocalEngineSettingsUtils::load(selectedEnginePath, settings))
+  {
+    MessageBoxW(ownerWindow_, L"Unable to load local engine settings.", L"Local Engine", MB_ICONERROR | MB_OK);
+    return;
+  }
+
+  loadingSettings_ = true;
   SetWindowTextW(factionNameEdit_, settings.factionName.c_str());
   SetWindowTextW(mainFactionEdit_, settings.mainFaction.c_str());
   SetWindowTextW(playerNumberEdit_, settings.playerNumber.c_str());
   SetWindowTextW(ordersEdit_, settings.ordersPath.c_str());
   updateTurnLabel(settings.currentTurn);
+  loadingSettings_ = false;
 }
 
 void LocalEngineTabContent::saveSettings()
 {
-  if (!pathEdit_ || !factionNameEdit_ || !mainFactionEdit_ || !playerNumberEdit_ || !ordersEdit_)
+  if (loadingSettings_ || !isLocalEnabled() || !pathEdit_ || !factionNameEdit_ ||
+      !mainFactionEdit_ || !playerNumberEdit_ || !ordersEdit_)
   {
     return;
   }
@@ -822,7 +867,10 @@ void LocalEngineTabContent::saveSettings()
   settings.playerNumber = readWindowText(playerNumberEdit_, 8);
   settings.ordersPath = readWindowText(ordersEdit_, MAX_PATH);
   settings.currentTurn = currentTurn_;
-  LocalEngineSettingsUtils::save(selectedEnginePath, settings);
+  if (!LocalEngineSettingsUtils::save(selectedEnginePath, settings))
+  {
+    MessageBoxW(ownerWindow_, L"Unable to save local engine settings.", L"Local Engine", MB_ICONERROR | MB_OK);
+  }
 }
 
 void LocalEngineTabContent::resetSettings()

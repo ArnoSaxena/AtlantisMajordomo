@@ -22,7 +22,10 @@
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
 #pragma once
 
+#include "Data/UnitFlags.hpp"
+
 #include <string>
+#include <utility>
 #include <vector>
 
 class AppData;
@@ -67,7 +70,9 @@ bool tokenizeOrderLine(const std::wstring& line,
                        std::vector<bool>& tokenWasQuoted);
 
 bool tryExtractOrderKeywordUpper(const std::wstring& orderLine, std::wstring& keyword);
+bool applyUnitFlagOrder(const std::wstring& orderLine, UnitFlags& flags);
 bool tryParseCombatOrder(const std::wstring& orderLine, std::wstring& skillOperand);
+bool tryParseTeachOrder(const std::wstring& orderLine, std::vector<std::pair<int, bool>>& students);
 bool isMonthLongOrderLine(const std::wstring& orderLine);
 std::wstring findMonthLongOrderText(const std::vector<std::wstring>& orders);
 
@@ -95,4 +100,8 @@ std::vector<int> extractFormNewUnitNumbers(const std::vector<std::wstring>& orde
 std::vector<std::wstring> filterOrdersIgnoringFormBlocks(const std::vector<std::wstring>& orders);
 std::vector<std::wstring> extractFormNewUnitBlock(const std::vector<std::wstring>& orders,
                                                   int formUnitNumber);
+
+// Appends a quoted NAME UNIT order to the origin unit or a completed FORM block.
+bool appendNameUnitOrder(std::vector<std::wstring>& orders, int formUnitNumber,
+                         const std::wstring& name);
 }

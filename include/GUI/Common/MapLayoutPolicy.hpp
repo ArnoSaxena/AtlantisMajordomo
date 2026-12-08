@@ -27,13 +27,6 @@
 namespace MapLayoutPolicy
 {
 
-constexpr bool shouldMirrorRightEdgeRegions(int minX,
-                                            int maxX,
-                                            int leftPaddingColumns) noexcept
-{
-  return leftPaddingColumns > 0 && minX < maxX;
-}
-
 struct SidebarMetrics
 {
   int labelHeight;

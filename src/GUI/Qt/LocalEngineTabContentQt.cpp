@@ -180,7 +180,16 @@ void LocalEngineTabContentQt::enableLocal(bool enabled)
 {
     if (enabled)
     {
-        if (QMessageBox::question(this, "Local Engine", "Prepare local?",
+        const auto status = LocalEngineRunUtils::localFolderStatus(filePath(defaultFolder_));
+        if (status == LocalEngineRunUtils::LocalFolderStatus::Unavailable)
+        {
+            QMessageBox::critical(this, "Local Engine", "Unable to access the local engine folder:\n" + defaultFolder_);
+            localCheck_->setChecked(false);
+            return;
+        }
+        const QString prompt = status == LocalEngineRunUtils::LocalFolderStatus::Existing
+            ? "Activate existing local setup?" : "Prepare local?";
+        if (QMessageBox::question(this, "Local Engine", prompt,
                                   QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok)
         {
             localCheck_->setChecked(false);
@@ -312,10 +321,14 @@ void LocalEngineTabContentQt::runGame()
         QMessageBox::warning(this, "Local Engine", "Select an executable engine before running it.");
         return;
     }
-    if (LocalEngineRunUtils::prepareRun(filePath(QFileInfo(enginePath_->text()).absoluteFilePath()))
-        != LocalEngineRunUtils::RunStatus::Success)
+    const auto preparation = LocalEngineRunUtils::prepareRun(
+        filePath(QFileInfo(enginePath_->text()).absoluteFilePath()));
+    if (preparation != LocalEngineRunUtils::RunStatus::Success)
     {
-        QMessageBox::critical(this, "Local Engine", "Unable to prepare the local engine files.");
+        const char* message = preparation == LocalEngineRunUtils::RunStatus::PlayerStateError
+            ? "Unable to update player output for the order files. Check the turn number, faction entries, and file access."
+            : "Unable to prepare the local engine files.";
+        QMessageBox::critical(this, "Local Engine", message);
         return;
     }
     runPending_ = true;
@@ -375,7 +388,8 @@ void LocalEngineTabContentQt::loadSettings()
     const auto path = filePath(QFileInfo(enginePath_->text()).absoluteFilePath());
     LocalEngineSettingsUtils::Settings settings;
     const bool exists = QFileInfo::exists(qtPath(LocalEngineSettingsUtils::settingsPath(path)));
-    if (exists && !LocalEngineSettingsUtils::load(path, settings))
+    if (!exists) return;
+    if (!LocalEngineSettingsUtils::load(path, settings))
     {
         QMessageBox::warning(this, "Local Engine", "Unable to load local engine settings.");
         return;
@@ -433,16 +447,13 @@ bool LocalEngineTabContentQt::copyOrders(const QString& sourcePath, int factionN
         QMessageBox::critical(this, "Local Engine", "Select a local engine before exporting orders.");
         return false;
     }
-    const QString destination = QFileInfo(enginePath_->text()).dir().filePath("orders." + QString::number(factionNumber));
-    std::error_code error;
-    if (QFileInfo(sourcePath).absoluteFilePath() != QFileInfo(destination).absoluteFilePath())
-        std::filesystem::copy_file(filePath(sourcePath), filePath(destination),
-                                   std::filesystem::copy_options::overwrite_existing, error);
-    if (error)
+    std::filesystem::path destination;
+    if (!LocalEngineRunUtils::copyOrders(filePath(QFileInfo(enginePath_->text()).absoluteFilePath()),
+                                         filePath(sourcePath), factionNumber, destination))
     {
-        QMessageBox::critical(this, "Local Engine", "Failed to copy orders: " + QString::fromStdString(error.message()));
+        QMessageBox::critical(this, "Local Engine", "Failed to copy orders into the local engine folder.");
         return false;
     }
-    copiedPath = destination;
+    copiedPath = qtPath(destination);
     return true;
 }

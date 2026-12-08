@@ -1573,33 +1573,18 @@ void checkTeachWarningsForMainFaction(AppData& appData, int mainFactionNumber)
         continue;
       }
 
-      // Skip order tag if present
-      std::size_t tokenIdx = 0;
-      if (!tokens[0].empty() && tokens[0][0] == L'@')
-      {
-        if (tokens[0].size() == 1)
-        {
-          ++tokenIdx;
-        }
-      }
-
-      if (tokenIdx >= tokens.size())
+      std::wstring keyword;
+      if (!tryExtractOrderKeywordUpper(orderLine, keyword) || keyword != L"TEACH")
       {
         continue;
       }
 
-      std::wstring keyword = StringUtils::toUpper(tokens[tokenIdx]);
-      if (keyword != L"TEACH")
+      std::vector<std::pair<int, bool>> studentUnitNumbers;
+      if (!OrderParsingUtils::tryParseTeachOrder(orderLine, studentUnitNumbers))
       {
-        continue;
-      }
-
-      // This is a TEACH command
-      ++tokenIdx; // Skip TEACH keyword
-      
-      if (tokenIdx >= tokens.size())
-      {
-        unit->addWarning(L"TEACH: no student units specified");
+        const bool noOperands = tokens.size() == 1 || (tokens.size() == 2 && tokens.front() == L"@");
+        unit->addWarning(noOperands ? L"TEACH: no student units specified"
+                                    : L"TEACH: no valid student unit numbers specified");
         continue;
       }
 
@@ -1658,47 +1643,44 @@ void checkTeachWarningsForMainFaction(AppData& appData, int mainFactionNumber)
         }
       }
 
-      // Count total student man units to check teaching capacity
-      // TODO: swscanf is deprecated in windows. But Linux has no swscnf_s. We need a
-      //       cross-platform solution for this. 
-      //       For now, we will use the preprocessor as a nasty workaround.
-      #ifdef _WIN32
-      #define MY_SSCANF swscanf_s
-      #else
-      #define MY_SSCANF swscanf
-      #endif
       int totalStudentManCount = 0;
-      std::vector<int> studentUnitNumbers;
-      
-      while (tokenIdx < tokens.size())
+      std::set<std::pair<int, bool>> seenStudents;
+      for (const auto& [studentNumber, studentIsNew] : studentUnitNumbers)
       {
-        int studentNumber = 0;
-        if (MY_SSCANF(tokens[tokenIdx].c_str(), L"%d", &studentNumber) == 1 && studentNumber > 0)
+        if (!seenStudents.emplace(studentNumber, studentIsNew).second)
         {
-          studentUnitNumbers.push_back(studentNumber);
+          continue;
         }
-        ++tokenIdx;
-      }
-
-      if (studentUnitNumbers.empty())
-      {
-        unit->addWarning(L"TEACH: no valid student unit numbers specified");
-        continue;
-      }
-
-      // Check each student
-      for (int studentNumber : studentUnitNumbers)
-      {
-        Unit* studentUnit = unitRepository.findByNumber(studentNumber);
-        if (!studentUnit)
+        const Unit* studentUnit = studentIsNew ? nullptr : unitRepository.findByNumber(studentNumber);
+        const UnitNew* studentNew = studentIsNew
+          ? appData.unitNewRepository().findByNumberAndCoordinates(
+              studentNumber, unit->getXCoordinate(), unit->getYCoordinate(), unit->getZCoordinate())
+          : nullptr;
+        if ((!studentUnit && !studentNew) ||
+            (studentUnit && (studentUnit->getXCoordinate() != unit->getXCoordinate() ||
+                             studentUnit->getYCoordinate() != unit->getYCoordinate() ||
+                             studentUnit->getZCoordinate() != unit->getZCoordinate())))
         {
-          unit->addWarning(L"TEACH: student unit " + std::to_wstring(studentNumber) + L" not found");
+          const std::wstring studentName = (studentIsNew ? L"NEW " : L"") + std::to_wstring(studentNumber);
+          unit->addWarning(L"TEACH: student unit " + studentName + L" not found");
           continue;
         }
 
-        // Check if student is studying
+        std::vector<std::wstring> studentOrders;
+        if (studentUnit)
+        {
+          studentOrders = filterOrdersIgnoringFormBlocks(studentUnit->getOrders());
+        }
+        else
+        {
+          const Unit* origin = unitRepository.findByNumber(studentNew->getOriginUnit());
+          if (origin)
+          {
+            studentOrders = extractFormNewUnitBlock(origin->getOrders(), studentNumber);
+          }
+        }
         bool studentIsStudying = false;
-        for (const std::wstring& studentOrder : studentUnit->getOrders())
+        for (const std::wstring& studentOrder : studentOrders)
         {
           std::wstring skillOperand;
           std::wstring resolvedSkillToken;
@@ -1712,13 +1694,15 @@ void checkTeachWarningsForMainFaction(AppData& appData, int mainFactionNumber)
 
         if (!studentIsStudying)
         {
-          unit->addWarning(L"TEACH: student unit " + std::to_wstring(studentNumber) + L" is not studying");
+          const std::wstring studentName = (studentIsNew ? L"NEW " : L"") + std::to_wstring(studentNumber);
+          unit->addWarning(L"TEACH: student unit " + studentName + L" is not studying");
         }
         else
         {
           // Count student's man for teaching capacity
-          std::map<std::wstring, int> studentEstimatedCounts =
-            Commands::calculateAfterCommandItemCountsForUnit(appData, *studentUnit);
+          std::map<std::wstring, int> studentEstimatedCounts = studentUnit
+            ? Commands::calculateAfterCommandItemCountsForUnit(appData, *studentUnit)
+            : Commands::calculateAfterCommandItemCountsForUnitNew(appData, *studentNew);
           int studentManCount = appData.itemRepository().calculateManItemCount(studentEstimatedCounts);
           if (studentManCount <= 0 && !studentEstimatedCounts.empty())
           {

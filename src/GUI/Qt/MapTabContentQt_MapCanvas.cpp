@@ -24,7 +24,6 @@
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
 
 #include "GUI/Qt/MapCanvasWidget.hpp"
-#include "GUI/Common/MapLayoutPolicy.hpp"
 #include "GUI/Common/UiProfilePolicy.hpp"
 
 #include "AppConfig.hpp"
@@ -39,6 +38,7 @@
 #include "Function/MapUtils.hpp"
 #include "Function/MapUtils.hpp"
 #include "Function/MapUtils.hpp"
+#include "Function/RegionDetailsUtils.hpp"
 #include "Function/StringUtils.hpp"
 
 #include <QEvent>
@@ -102,7 +102,7 @@ GuardWedgeStyle resolveGuardWedgeStyle(const AppData& appData,
     for (std::size_t unitIndex = 0; unitIndex < units.size(); ++unitIndex)
     {
         const Unit& unit = units.at(unitIndex);
-        if (!unit.isOnGuard() ||
+        if (!unit.getFlagsAfterOrders().guard ||
             unit.getXCoordinate() != region.getXCoordinate() ||
             unit.getYCoordinate() != region.getYCoordinate() ||
             unit.getZCoordinate() != region.getZCoordinate())
@@ -211,6 +211,7 @@ void MapCanvasWidget::recalculateVisibleMap()
     visibleRegions_.clear();
     availableZLevels_.clear();
     hasMapBounds_ = false;
+    horizontalWrap_.reset();
 
     if (!appData_ || !appConfig_)
     {
@@ -286,55 +287,19 @@ void MapCanvasWidget::recalculateVisibleMap()
         return;
     }
 
-    bool leftRolloverDiscovered = false;
-    bool rightRolloverDiscovered = false;
     for (const Region* region : zRegions)
     {
-        if (!region)
+        const auto wrap = MapUtils::findHorizontalWrap(
+            region->getXCoordinate(), region->getYCoordinate(), region->getRegionReport());
+        if (wrap && minX >= wrap->minX && maxX <= wrap->maxX)
         {
-            continue;
-        }
-
-        for (const auto& direction : region->getExitDirections())
-        {
-            if (MapUtils::isWestDirection(direction) && region->getXCoordinate() <= minX + 1)
-            {
-                for (const Region* candidate : zRegions)
-                {
-                    if (!candidate)
-                    {
-                        continue;
-                    }
-                    if (candidate->getXCoordinate() >= maxX - 1 &&
-                        std::abs(candidate->getYCoordinate() - region->getYCoordinate()) <= 2)
-                    {
-                        leftRolloverDiscovered = true;
-                        break;
-                    }
-                }
-            }
-
-            if (MapUtils::isEastDirection(direction) && region->getXCoordinate() >= maxX - 1)
-            {
-                for (const Region* candidate : zRegions)
-                {
-                    if (!candidate)
-                    {
-                        continue;
-                    }
-                    if (candidate->getXCoordinate() <= minX + 1 &&
-                        std::abs(candidate->getYCoordinate() - region->getYCoordinate()) <= 2)
-                    {
-                        rightRolloverDiscovered = true;
-                        break;
-                    }
-                }
-            }
+            horizontalWrap_ = wrap;
+            break;
         }
     }
 
-    const int leftPaddingColumns = leftRolloverDiscovered ? 0 : 3;
-    const int rightPaddingColumns = rightRolloverDiscovered ? 0 : 3;
+    const int leftPaddingColumns = 3;
+    const int rightPaddingColumns = 3;
 
     mapMinX_ = minX;
     mapMaxX_ = maxX;
@@ -365,39 +330,32 @@ void MapCanvasWidget::recalculateVisibleMap()
 
         RegionVisual visual;
         visual.region = region;
+        visual.displayX = region->getXCoordinate();
         visual.center = QPoint(centerX, centerY);
         visual.polygon = toQPolygon(MapUtils::buildHexagonPolygon(centerX, centerY, hexWidth));
         visibleRegions_.push_back(visual);
         maxCenterY = (std::max)(maxCenterY, centerY);
     }
 
-    if (MapLayoutPolicy::shouldMirrorRightEdgeRegions(minX, maxX, mapLeftPaddingColumns_))
+    if (horizontalWrap_)
     {
         for (const Region* region : zRegions)
         {
-            if (!region)
+            for (const int displayX : MapUtils::wrappedVisualColumns(
+                     region->getXCoordinate(), minX, maxX, leftPaddingColumns, rightPaddingColumns, horizontalWrap_))
             {
-                continue;
+                const int mapColumn = displayX - minX + leftPaddingColumns;
+                const double mapRow = static_cast<double>(region->getYCoordinate() - minY) / 2.0;
+                const int centerX = kMargin + mapColumn * columnStep + (hexWidth / 2);
+                const int centerY = kMargin + static_cast<int>(std::lround(mapRow * rowStep)) + (hexHeight / 2);
+
+                RegionVisual wrappedVisual;
+                wrappedVisual.region = region;
+                wrappedVisual.displayX = displayX;
+                wrappedVisual.center = QPoint(centerX, centerY);
+                wrappedVisual.polygon = toQPolygon(MapUtils::buildHexagonPolygon(centerX, centerY, hexWidth));
+                visibleRegions_.push_back(wrappedVisual);
             }
-
-            const int wrappedLeftX = region->getXCoordinate() - (maxX - minX + 1);
-            if (wrappedLeftX < (minX - mapLeftPaddingColumns_) || wrappedLeftX >= minX)
-            {
-                continue;
-            }
-
-            const int mapColumn = (wrappedLeftX - minX) + leftPaddingColumns;
-            const double mapRow = static_cast<double>(region->getYCoordinate() - minY) / 2.0;
-
-            const int centerX = kMargin + mapColumn * columnStep + (hexWidth / 2);
-            const int centerY = kMargin + static_cast<int>(std::lround(mapRow * rowStep)) + (hexHeight / 2);
-
-            RegionVisual wrappedVisual;
-            wrappedVisual.region = region;
-            wrappedVisual.center = QPoint(centerX, centerY);
-            wrappedVisual.polygon = toQPolygon(MapUtils::buildHexagonPolygon(centerX, centerY, hexWidth));
-            visibleRegions_.push_back(wrappedVisual);
-            maxCenterY = (std::max)(maxCenterY, centerY);
         }
     }
 
@@ -485,6 +443,11 @@ void MapCanvasWidget::clearMovePathOverlay()
     update();
 }
 
+int MapCanvasWidget::normalizeMapX(int x) const
+{
+    return horizontalWrap_ ? MapUtils::wrapMapXCoordinate(x, horizontalWrap_->minX, horizontalWrap_->maxX) : x;
+}
+
 void MapCanvasWidget::paintEvent(QPaintEvent* event)
 {
     Q_UNUSED(event);
@@ -556,7 +519,6 @@ void MapCanvasWidget::drawSelectedRegionBorder(QPainter& painter) const
             continue;
         }
         painter.drawPolygon(visual.polygon.translated(-scrollX_, -scrollY_));
-        break;
     }
 }
 
@@ -570,36 +532,8 @@ void MapCanvasWidget::drawMovePath(QPainter& painter) const
     const QColor defaultColor = movePathIsSail_ ? QColor(173, 216, 230) : QColor(144, 238, 144);
     const QColor arrowColor = movePathHasNegativeCapacity_ ? QColor(255, 0, 0) : defaultColor;
     const QColor borderColor(0, 0, 0);
-    for (std::size_t index = 0; index + 1 < movePathCoordinates_.size(); ++index)
+    const auto drawSegment = [&](QPoint startCenter, QPoint endCenter)
     {
-        const auto [startX, startY] = movePathCoordinates_[index];
-        const auto [endX, endY] = movePathCoordinates_[index + 1];
-        QPoint startCenter;
-        QPoint endCenter;
-        bool startFound = false;
-        bool endFound = false;
-        for (const RegionVisual& visual : visibleRegions_)
-        {
-            if (visual.region && visual.region->getXCoordinate() == startX && visual.region->getYCoordinate() == startY)
-            {
-                startCenter = visual.center;
-                startFound = true;
-            }
-            if (visual.region && visual.region->getXCoordinate() == endX && visual.region->getYCoordinate() == endY)
-            {
-                endCenter = visual.center;
-                endFound = true;
-            }
-            if (startFound && endFound)
-            {
-                break;
-            }
-        }
-        if (!startFound || !endFound)
-        {
-            continue;
-        }
-
         startCenter -= QPoint(scrollX_, scrollY_);
         endCenter -= QPoint(scrollX_, scrollY_);
         const double dx = static_cast<double>(endCenter.x() - startCenter.x());
@@ -649,6 +583,21 @@ void MapCanvasWidget::drawMovePath(QPainter& painter) const
             painter.setPen(QPen(borderColor, 2));
             painter.setBrush(QBrush(arrowColor));
             painter.drawPolygon(arrowHead);
+        }
+    };
+
+    std::vector<MapUtils::MapVisualCoordinate> coordinates;
+    coordinates.reserve(visibleRegions_.size());
+    for (const auto& visual : visibleRegions_)
+    {
+        coordinates.push_back({ visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.displayX });
+    }
+    for (std::size_t index = 0; index + 1 < movePathCoordinates_.size(); ++index)
+    {
+        for (const auto& segment : MapUtils::findMovePathVisualSegments(
+                 coordinates, movePathCoordinates_[index], movePathCoordinates_[index + 1], horizontalWrap_))
+        {
+            drawSegment(visibleRegions_[segment.first].center, visibleRegions_[segment.second].center);
         }
     }
 }
@@ -1053,7 +1002,7 @@ void MapCanvasWidget::drawEmptyHexes(QPainter& painter, const QRect& viewport) c
         {
             continue;
         }
-        const int xCoordinate = visual.region->getXCoordinate();
+        const int xCoordinate = visual.displayX;
         const int yCoordinate = visual.region->getYCoordinate();
         occupiedCoordinates.emplace(xCoordinate, yCoordinate);
         if (!hasCoordinateParity)
@@ -1171,7 +1120,7 @@ bool MapCanvasWidget::hitTestMapCoordinate(const QPoint& pointInMapClient, int& 
             const QPolygon polygon = toQPolygon(MapUtils::buildHexagonPolygon(centerX, centerY, hexWidth));
             if (polygon.containsPoint(mapPoint, Qt::WindingFill))
             {
-                xCoordinate = MapUtils::wrapMapXCoordinate(x, mapMinX_, mapMaxX_);
+                xCoordinate = normalizeMapX(x);
                 yCoordinate = y;
                 return true;
             }
@@ -1417,10 +1366,7 @@ void MapCanvasWidget::updateHoverTooltip(const QPoint& pointInMapClient)
     if (region && region->region)
     {
         const QString hoverText = QString::fromStdWString(
-            L"Hover: " + MapUtils::formatCoordinates(
-                region->region->getXCoordinate(),
-                region->region->getYCoordinate(),
-                region->region->getZCoordinate()));
+            RegionDetailsUtils::buildRegionHoverText(*region->region));
         if (hoverText_ != hoverText)
         {
             hoverText_ = hoverText;

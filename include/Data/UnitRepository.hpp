@@ -54,7 +54,6 @@ public:
           int xCoordinate,
           int yCoordinate,
           int zCoordinate,
-          std::vector<std::wstring> flags,
           std::map<std::wstring, int> itemCounts,
           int weight,
           int capacityWalk,
@@ -64,7 +63,7 @@ public:
           std::map<std::wstring, int> skills,
           int month,
           int year,
-          bool onGuard = false);
+          UnitFlags flags = {});
 
   bool addOrUpdateIfLater(int unitNumber,
                           std::wstring unitName,
@@ -73,7 +72,6 @@ public:
                           int xCoordinate,
                           int yCoordinate,
                           int zCoordinate,
-                          std::vector<std::wstring> flags,
                           std::map<std::wstring, int> itemCounts,
                           int weight,
                           int capacityWalk,
@@ -83,7 +81,7 @@ public:
                           std::map<std::wstring, int> skills,
                           int month,
                           int year,
-                          bool onGuard = false);
+                          UnitFlags flags = {});
 
   bool removeByNumber(int unitNumber);
 

@@ -85,7 +85,7 @@ public:
   static constexpr wchar_t kAboutDescription[] =
     L"Yet another Atlantis Pbem player client.";
   // TODO: Need to create a more elaborate description.
-  static constexpr wchar_t kAboutVersion[] = L"1.3.504";
+  static constexpr wchar_t kAboutVersion[] = L"1.3.526";
 
   /**
   * @brief Creates the initially hidden main window while the startup splash is visible.

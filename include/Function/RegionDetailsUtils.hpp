@@ -53,6 +53,8 @@ struct WantedRow
   int amountAfterOrders { 0 };
 };
 
+std::wstring buildRegionHoverText(const Region& region);
+
 std::wstring buildRegionSummaryText(const Region& region,
                                     const AppData* appData,
                                     int selectedUnitNumber,

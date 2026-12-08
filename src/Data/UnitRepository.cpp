@@ -52,7 +52,6 @@ bool UnitRepository::add(int unitNumber,
                         int xCoordinate,
                         int yCoordinate,
                         int zCoordinate,
-                        std::vector<std::wstring> flags,
                         std::map<std::wstring, int> itemCounts,
                         int weight,
                         int capacityWalk,
@@ -62,7 +61,7 @@ bool UnitRepository::add(int unitNumber,
                         std::map<std::wstring, int> skills,
                         int month,
                         int year,
-                        bool onGuard)
+                        UnitFlags flags)
 {
   if (findByNumber(unitNumber) != nullptr)
   {
@@ -77,7 +76,6 @@ bool UnitRepository::add(int unitNumber,
                       xCoordinate,
                       yCoordinate,
                       zCoordinate,
-                      std::move(flags),
                       std::move(itemCounts),
                       weight,
                       capacityWalk,
@@ -87,7 +85,7 @@ bool UnitRepository::add(int unitNumber,
                       std::move(skills),
                       month,
                       year,
-                      onGuard);
+                      flags);
   lastError_.clear();
   return true;
 }
@@ -99,7 +97,6 @@ bool UnitRepository::addOrUpdateIfLater(int unitNumber,
                                         int xCoordinate,
                                         int yCoordinate,
                                         int zCoordinate,
-                                        std::vector<std::wstring> flags,
                                         std::map<std::wstring, int> itemCounts,
                                         int weight,
                                         int capacityWalk,
@@ -109,7 +106,7 @@ bool UnitRepository::addOrUpdateIfLater(int unitNumber,
                                         std::map<std::wstring, int> skills,
                                         int month,
                                         int year,
-                                        bool onGuard)
+                                        UnitFlags flags)
 {
   Unit* existing = findByNumber(unitNumber);
   if (existing == nullptr)
@@ -121,7 +118,6 @@ bool UnitRepository::addOrUpdateIfLater(int unitNumber,
               xCoordinate,
               yCoordinate,
               zCoordinate,
-              std::move(flags),
               std::move(itemCounts),
               weight,
               capacityWalk,
@@ -131,7 +127,7 @@ bool UnitRepository::addOrUpdateIfLater(int unitNumber,
               std::move(skills),
               month,
               year,
-              onGuard);
+              flags);
   }
 
   const bool isLater = (year > existing->getYear()) ||
@@ -147,7 +143,6 @@ bool UnitRepository::addOrUpdateIfLater(int unitNumber,
   existing->setStructureId(structureId);
   existing->setFutureStructureId(structureId);
   existing->setCoordinates(xCoordinate, yCoordinate, zCoordinate);
-  existing->setFlags(std::move(flags));
   existing->setItems(std::move(itemCounts));
   existing->setWeight(weight);
   existing->setCapacityWalk(capacityWalk);
@@ -157,7 +152,8 @@ bool UnitRepository::addOrUpdateIfLater(int unitNumber,
   existing->setSkills(std::move(skills));
   existing->setMonth(month);
   existing->setYear(year);
-  existing->setOnGuard(onGuard);
+  existing->setFlags(flags);
+  existing->setFlagsAfterOrders(flags);
   lastError_.clear();
   return true;
 }

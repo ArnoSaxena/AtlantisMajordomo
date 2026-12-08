@@ -77,6 +77,25 @@ void applyCombatMagicSkillOrders(AppData& appData, Unit& unit)
     unit.setCombatMagicSkillAfterOrders(skill->getIdentifierToken());
   }
 }
+
+void applyUnitFlagOrders(AppData& appData, UnitFlags& flags, int unitNumber,
+                         bool fromNewUnit, const UnitNew* unitNew = nullptr)
+{
+  const auto orderReferences = appData.orderRepository().getOrderReferencesForUnit(unitNumber, fromNewUnit);
+  for (const auto& orderReference : orderReferences)
+  {
+    const Order& order = orderReference.get();
+    if (unitNew &&
+        (order.getXCoordinate() != unitNew->getXCoordinate() ||
+         order.getYCoordinate() != unitNew->getYCoordinate() ||
+         order.getZCoordinate() != unitNew->getZCoordinate()))
+    {
+      continue;
+    }
+
+    OrderParsingUtils::applyUnitFlagOrder(order.getFullOrderText(), flags);
+  }
+}
 }
 
 int CommandSimulationService::calculateMainFactionUnclaimedSilverAfterCommands(const AppData& appData)
@@ -266,6 +285,9 @@ void CommandSimulationService::recalculateAfterOrdersValues(AppData& appData)
     }
 
     applyCombatMagicSkillOrders(appData, *unit);
+    UnitFlags flagsAfterOrders = unit->getFlags();
+    applyUnitFlagOrders(appData, flagsAfterOrders, unitNumber, false);
+    unit->setFlagsAfterOrders(flagsAfterOrders);
     unit->setUnitNameAfterOrders(Commands::calculateAfterCommandUnitNameForUnit(appData, *unit));
     unit->setItemsAfterOrders(Commands::calculateAfterCommandItemCountsForUnit(appData, *unit));
     unit->setSkillsAfterOrders(Commands::calculateAfterCommandSkillDaysForUnit(appData, *unit));
@@ -285,6 +307,9 @@ void CommandSimulationService::recalculateAfterOrdersValues(AppData& appData)
       continue;
     }
 
+    UnitFlags flagsAfterOrders = unitNew->getFlags();
+    applyUnitFlagOrders(appData, flagsAfterOrders, unitNew->getUnitNumber(), true, unitNew);
+    unitNew->setFlagsAfterOrders(flagsAfterOrders);
     unitNew->setUnitNameAfterOrders(Commands::calculateAfterCommandUnitNameForUnitNew(appData, *unitNew));
     unitNew->setItemsAfterOrders(Commands::calculateAfterCommandItemCountsForUnitNew(appData, *unitNew));
     unitNew->setSkillsAfterOrders(Commands::calculateAfterCommandSkillDaysForUnitNew(appData, *unitNew));

@@ -22,6 +22,8 @@
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
 #pragma once
 
+#include "Data/UnitFlags.hpp"
+
 #include <map>
 #include <string>
 #include <vector>
@@ -49,7 +51,7 @@ public:
       int xCoordinate,
       int yCoordinate,
       int zCoordinate,
-      std::vector<std::wstring> flags,
+      UnitFlags flags,
       std::map<std::wstring, int> itemCounts,
       int weight,
       int capacityWalk,
@@ -76,7 +78,8 @@ public:
   virtual int getXCoordinate() const;
   virtual int getYCoordinate() const;
   virtual int getZCoordinate() const;
-  virtual const std::vector<std::wstring>& getFlags() const;
+  const UnitFlags& getFlags() const;
+  const UnitFlags& getFlagsAfterOrders() const;
   virtual const std::map<std::wstring, int>& getItems() const;
   const std::map<std::wstring, int>& getItemsAfterOrders() const;
   virtual int getWeight() const;
@@ -90,7 +93,6 @@ public:
   virtual const std::vector<std::wstring>& getWarnings() const;
   virtual int getMonth() const;
   virtual int getYear() const;
-  bool isOnGuard() const;
   virtual int getOriginUnit() const;
 
 
@@ -110,13 +112,12 @@ public:
   void setStructureId(int structureId);
   virtual void setFutureStructureId(int futureStructureId);
   void setCoordinates(int xCoordinate, int yCoordinate, int zCoordinate);
-  void setFlags(std::vector<std::wstring> flags);
+  void setFlags(UnitFlags flags);
+  void setFlagsAfterOrders(UnitFlags flags);
   void setItems(std::map<std::wstring, int> items);
   void setItemsAfterOrders(std::map<std::wstring, int> items);
-  void addFlag(std::wstring flag);
   void setItem(std::wstring itemToken, int amount);
   void setItemAfterOrders(std::wstring itemToken, int amount);
-  void clearFlags();
   void clearItems();
   void clearItemsAfterOrders();
   void setWeight(int weight);
@@ -147,7 +148,8 @@ private:
   int                       xCoordinate_ { 0 };
   int                       yCoordinate_ { 0 };
   int                       zCoordinate_ { 1 };
-  std::vector<std::wstring> flags_;
+  UnitFlags                 flags_;
+  UnitFlags                 flagsAfterOrders_;
   std::map<std::wstring, int> items_;
   std::map<std::wstring, int> itemsAfterOrders_;
   int                       weight_ { 0 };
@@ -162,7 +164,6 @@ private:
   int                       month_ { 0 };
   int                       year_ { 0 };
   int                       originUnit_ { 0 };
-  bool                      onGuard_ { false };
 
   // unitNew does not have own orders. The orders of
   // untNew are living in the form/end block of the 

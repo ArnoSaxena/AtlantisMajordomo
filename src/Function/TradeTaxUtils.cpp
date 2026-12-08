@@ -366,7 +366,7 @@ TaxReport buildTaxReport(const AppData& appData, const Region& region)
     {
       continue;
     }
-    if (unit.isOnGuard() && unit.getFactionNumber() > 0)
+    if (unit.getFlagsAfterOrders().guard && unit.getFactionNumber() > 0)
     {
       guardingFactions.insert(unit.getFactionNumber());
     }

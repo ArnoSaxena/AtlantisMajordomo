@@ -23,6 +23,7 @@
 #pragma once
 
 #include "Data/Faction.hpp"
+#include "Data/UnitFlags.hpp"
 
 #include <map>
 #include <string>
@@ -160,6 +161,8 @@ public:
                     FactionRepository& factionRepository,
                     int shipStructureIdThreshold,
                     const std::vector<std::wstring>& flyingShipTypeTokens);
+  // Parses the header following the faction name, respecting visibility.
+  static UnitFlags parseUnitFlags(const std::wstring& remainder, bool onGuard, bool ownUnit = true);
   void parseBattles(BattleRepository& battleRepository,
                     RegionRepository& regionRepository,
                     UnitRepository& unitRepository);

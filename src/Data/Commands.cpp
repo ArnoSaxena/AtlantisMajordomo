@@ -120,7 +120,7 @@ namespace
   */
   struct TeachCommand
   {
-    std::vector<int> studentUnitNumbers; /**< List of unit numbers to teach. */
+    std::vector<std::pair<int, bool>> students; /**< Unit number and whether it is a NEW unit. */
   };
 
   /**
@@ -285,6 +285,7 @@ namespace
     std::map<int, std::map<std::wstring, int>> itemCountsByNewUnit; /**< Working item counts per nearby NEW unit. */
     std::map<int, std::map<std::wstring, int>> skillsByUnit; /**< Working skill days per nearby normal unit. */
     std::map<int, std::map<std::wstring, int>> skillsByNewUnit; /**< Working skill days per nearby NEW unit. */
+    std::map<std::pair<bool, int>, std::map<std::wstring, int>> teachingDays;
     std::map<int, std::wstring> unitNamesByUnit; /**< Working display name per nearby normal unit. */
     std::map<int, std::wstring> unitNamesByNewUnit; /**< Working display name per nearby NEW unit. */
     std::map<int, int> structureOwnerChanges; /**< Structure ID -> new owner unit after PROMOTE. */
@@ -1481,50 +1482,7 @@ namespace
   */
   bool tryParseTeachCommand(const std::wstring& line, TeachCommand& command)
   {
-    std::vector<std::wstring> tokens;
-    std::vector<bool> tokenWasQuoted;
-    if (!tokenizeCommandLine(line, tokens, tokenWasQuoted) || tokens.empty())
-    {
-      return false;
-    }
-
-    std::size_t tokenIndex = 0;
-    if (!tokens.front().empty() && tokens.front().front() == L'@')
-    {
-      if (tokens.front().size() == 1)
-      {
-        tokenIndex = 1;
-      }
-      else
-      {
-        tokens.front().erase(tokens.front().begin());
-      }
-    }
-
-    if (tokenIndex >= tokens.size() || StringUtils::toUpper(tokens[tokenIndex]) != L"TEACH")
-    {
-      return false;
-    }
-
-    ++tokenIndex;
-    // TEACH requires at least one student unit number
-    if (tokenIndex >= tokens.size())
-    {
-      return false;
-    }
-
-    // Parse all remaining tokens as student unit numbers
-    while (tokenIndex < tokens.size())
-    {
-      int unitNumber = 0;
-      if (tryParseInt(tokens[tokenIndex], unitNumber) && unitNumber > 0)
-      {
-        command.studentUnitNumbers.push_back(unitNumber);
-      }
-      ++tokenIndex;
-    }
-
-    return !command.studentUnitNumbers.empty();
+    return OrderParsingUtils::tryParseTeachOrder(line, command.students);
   }
 
   /**
@@ -1741,15 +1699,6 @@ namespace
         {
           return true;
         }
-      }
-    }
-
-    // Fallback for reports where "combat n" appears in unit header flags text.
-    for (const std::wstring& flagLine : unit.getFlags())
-    {
-      if (lineHasCombAtLeastOne(flagLine))
-      {
-        return true;
       }
     }
 
@@ -3204,7 +3153,18 @@ namespace
           }
 
           const int currentDays = unitSkills.count(targetSkillToken) > 0 ? unitSkills[targetSkillToken] : 0;
-          const int proposedDays = currentDays + 30;
+          int teachingBonus = 0;
+          const auto studentBonus = simulation.teachingDays.find({ isNewUnit, originUnitNumber });
+          if (studentBonus != simulation.teachingDays.end())
+          {
+            const auto skillBonus = studentBonus->second.find(normalizedStudiedSkillToken);
+            if (skillBonus != studentBonus->second.end())
+            {
+              teachingBonus = skillBonus->second;
+              studentBonus->second.erase(skillBonus);
+            }
+          }
+          const int proposedDays = currentDays + 30 + teachingBonus;
 
           const std::optional<int> unitLevelLimit = resolveUnitSkillLevelLimit(appData, originCounts, targetSkillToken);
           if (unitLevelLimit.has_value())
@@ -3230,23 +3190,21 @@ namespace
 
       case SimulatedCommandKind::Teach:
       {
-        // TEACH command: provide bonus to students studying a skill that the teacher knows
-        TeachCommand teachCommand = parsedCommand.teach;
-        
-        auto originCountsIter = simulation.itemCountsByUnit.find(originUnitNumber);
-        if (originCountsIter == simulation.itemCountsByUnit.end())
+        const auto& teacherCounts = isNewUnit ? simulation.itemCountsByNewUnit : simulation.itemCountsByUnit;
+        const auto& teacherSkillsMap = isNewUnit ? simulation.skillsByNewUnit : simulation.skillsByUnit;
+        const auto originCountsIter = teacherCounts.find(originUnitNumber);
+        const auto teacherSkillsIter = teacherSkillsMap.find(originUnitNumber);
+        if (originCountsIter == teacherCounts.end() || teacherSkillsIter == teacherSkillsMap.end())
         {
           return;
         }
 
-        // Check if teacher can teach: must have isMan items
-        int teacherManCount = appData.itemRepository().calculateManItemCount(originCountsIter->second);
+        const int teacherManCount = appData.itemRepository().calculateManItemCount(originCountsIter->second);
         if (teacherManCount <= 0)
         {
           return;
         }
 
-        // Check onlyLeaderCanTeach setting
         if (appData.getOnlyLeaderCanTeach())
         {
           bool hasLeadItem = false;
@@ -3264,42 +3222,53 @@ namespace
           }
           if (!hasLeadItem)
           {
-            return; // Teacher doesn't have LEAD items, can't teach
+            return;
           }
-        }
-
-        // Get teacher's skills from simulation
-        auto teacherSkillsIter = simulation.skillsByUnit.find(originUnitNumber);
-        if (teacherSkillsIter == simulation.skillsByUnit.end())
-        {
-          return;
         }
 
         const std::map<std::wstring, int>& teacherSkills = teacherSkillsIter->second;
-        
-        // Collect valid students and their studied skills
-        int totalStudentManCount = 0;
-        std::map<int, std::pair<std::wstring, int>> studentSkillsToTeach; // studentNumber -> (skillToken, studentManCount)
-
-        for (int studentUnitNumber : teachCommand.studentUnitNumbers)
+        long long totalStudentManCount = 0;
+        std::map<std::pair<bool, int>, std::wstring> studentsToTeach;
+        for (const auto& [studentUnitNumber, studentIsNew] : parsedCommand.teach.students)
         {
-          const auto studentUnitIter = simulation.nearbyUnits.find(studentUnitNumber);
-          if (studentUnitIter == simulation.nearbyUnits.end() || studentUnitIter->second == nullptr)
+          const std::pair<bool, int> studentKey { studentIsNew, studentUnitNumber };
+          if (studentKey == std::pair<bool, int> { isNewUnit, originUnitNumber } ||
+              studentsToTeach.find(studentKey) != studentsToTeach.end())
           {
-            continue; // Student unit not in region
+            continue;
           }
 
-          // Find what skill the student is studying from repository-backed orders
+          const UnitNew* studentNewUnit = nullptr;
+          if (studentIsNew)
+          {
+            const auto it = simulation.regionNewUnits.find(studentUnitNumber);
+            if (it == simulation.regionNewUnits.end() || !it->second)
+            {
+              continue;
+            }
+            studentNewUnit = it->second;
+          }
+          else
+          {
+            const auto it = simulation.regionUnits.find(studentUnitNumber);
+            if (it == simulation.regionUnits.end() || !it->second)
+            {
+              continue;
+            }
+          }
+
           std::wstring studiedSkillToken;
           const auto studentOrders =
-            appData.orderRepository().getOrderReferencesForUnit(studentUnitNumber, false);
-          if (studentOrders.empty())
-          {
-            continue; // Student has no tracked orders
-          }
-
+            appData.orderRepository().getOrderReferencesForUnit(studentUnitNumber, studentIsNew);
           for (const Order& order : studentOrders)
           {
+            if (studentNewUnit &&
+                (order.getXCoordinate() != studentNewUnit->getXCoordinate() ||
+                 order.getYCoordinate() != studentNewUnit->getYCoordinate() ||
+                 order.getZCoordinate() != studentNewUnit->getZCoordinate()))
+            {
+              continue;
+            }
             StudyCommand studyCmd;
             if (tryParseStudyCommand(order.getFullOrderText(), studyCmd))
             {
@@ -3315,37 +3284,45 @@ namespace
 
           if (studiedSkillToken.empty())
           {
-            continue; // Student is not studying
+            continue;
           }
 
-          // Check if teacher knows this skill at a level higher than student
-          auto teacherSkillIter = teacherSkills.find(studiedSkillToken);
-          if (teacherSkillIter == teacherSkills.end())
+          const std::wstring normalizedSkill = StringUtils::normalizeToken(studiedSkillToken);
+          const auto teacherSkill = std::find_if(
+            teacherSkills.begin(), teacherSkills.end(), [&normalizedSkill](const auto& skill)
+            {
+              return StringUtils::normalizeToken(skill.first) == normalizedSkill;
+            });
+          if (teacherSkill == teacherSkills.end())
           {
-            continue; // Teacher doesn't know this skill
+            continue;
           }
 
-          int teacherSkillLevel = appData.skillRepository().trainingDaysToLevel(teacherSkillIter->second);
-          auto studentSkillsIter = simulation.skillsByUnit.find(studentUnitNumber);
+          const auto& studentSkillsMap = studentIsNew ? simulation.skillsByNewUnit : simulation.skillsByUnit;
+          const auto studentSkillsIter = studentSkillsMap.find(studentUnitNumber);
           int studentSkillLevel = 0;
-          if (studentSkillsIter != simulation.skillsByUnit.end())
+          if (studentSkillsIter != studentSkillsMap.end())
           {
-            auto studentSkillIter = studentSkillsIter->second.find(studiedSkillToken);
+            const auto studentSkillIter = std::find_if(
+              studentSkillsIter->second.begin(), studentSkillsIter->second.end(), [&normalizedSkill](const auto& skill)
+              {
+                return StringUtils::normalizeToken(skill.first) == normalizedSkill;
+              });
             if (studentSkillIter != studentSkillsIter->second.end())
             {
               studentSkillLevel = appData.skillRepository().trainingDaysToLevel(studentSkillIter->second);
             }
           }
 
-          // Only teach if teacher's level is higher than student's
+          const int teacherSkillLevel = appData.skillRepository().trainingDaysToLevel(teacherSkill->second);
           if (teacherSkillLevel <= studentSkillLevel)
           {
             continue;
           }
 
-          // Get student's man count
-          auto studentCountsIter = simulation.itemCountsByUnit.find(studentUnitNumber);
-          if (studentCountsIter == simulation.itemCountsByUnit.end())
+          const auto& studentCounts = studentIsNew ? simulation.itemCountsByNewUnit : simulation.itemCountsByUnit;
+          const auto studentCountsIter = studentCounts.find(studentUnitNumber);
+          if (studentCountsIter == studentCounts.end())
           {
             continue;
           }
@@ -3353,72 +3330,32 @@ namespace
           int studentManCount = appData.itemRepository().calculateManItemCount(studentCountsIter->second);
           if (studentManCount <= 0)
           {
-            studentManCount = 1; // Fallback
+            if (studentCountsIter->second.empty())
+            {
+              continue;
+            }
+            studentManCount = 1;
           }
 
-          studentSkillsToTeach[studentUnitNumber] = { studiedSkillToken, studentManCount };
+          studentsToTeach.emplace(studentKey, normalizedSkill);
           totalStudentManCount += studentManCount;
         }
 
-        if (studentSkillsToTeach.empty())
+        if (studentsToTeach.empty())
         {
-          return; // No valid students to teach
+          return;
         }
 
-        // Calculate teaching bonus
-        // Teacher can teach at most 10 isMan items per skill, with full 30 day bonus per student's isMan
-        // If exceeded, distribute teaching capacity equally among all students' isMan items
-        const int teachingCapacity = teacherManCount * 10;
-        const int bonusDaysPerManIfUnlimited = 30;
-
-        int actualBonusPerStudent = bonusDaysPerManIfUnlimited;
+        const long long teachingCapacity = static_cast<long long>(teacherManCount) * 10;
+        int actualBonusPerStudent = 30;
         if (totalStudentManCount > teachingCapacity)
         {
-          // Distribute bonus pool: teacher capacity (10 per isMan) times 30 days, divided by all student isMan
-          actualBonusPerStudent = (teacherManCount * 10 * bonusDaysPerManIfUnlimited) / totalStudentManCount;
+          actualBonusPerStudent = static_cast<int>(teachingCapacity * 30 / totalStudentManCount);
         }
 
-        // Apply bonuses to each student
-        for (const auto& [studentUnitNumber, skillData] : studentSkillsToTeach)
+        for (const auto& [studentKey, skillToken] : studentsToTeach)
         {
-          const std::wstring& skillToken = skillData.first;
-
-          auto studentSkillsIter = simulation.skillsByUnit.find(studentUnitNumber);
-          if (studentSkillsIter == simulation.skillsByUnit.end())
-          {
-            continue;
-          }
-
-          std::map<std::wstring, int>& studentSkills = studentSkillsIter->second;
-          const int currentDays = studentSkills.count(skillToken) > 0 ? studentSkills[skillToken] : 0;
-          const int proposedDays = currentDays + actualBonusPerStudent; // TEACH bonus only; STUDY already added 30 days
-
-          // Apply skill limit
-          auto studentCountsIter = simulation.itemCountsByUnit.find(studentUnitNumber);
-          if (studentCountsIter != simulation.itemCountsByUnit.end())
-          {
-            const std::optional<int> studentLevelLimit = resolveUnitSkillLevelLimit(appData, studentCountsIter->second, skillToken);
-            if (studentLevelLimit.has_value())
-            {
-              const int cappedDays = maxTrainingDaysForLevelLimit(*studentLevelLimit);
-              if (proposedDays > cappedDays)
-              {
-                studentSkills[skillToken] = (std::max)(currentDays, (std::min)(proposedDays, cappedDays));
-              }
-              else
-              {
-                studentSkills[skillToken] = proposedDays;
-              }
-            }
-            else
-            {
-              studentSkills[skillToken] = proposedDays;
-            }
-          }
-          else
-          {
-            studentSkills[skillToken] = proposedDays;
-          }
+          simulation.teachingDays[studentKey][skillToken] += actualBonusPerStudent;
         }
 
         return;

@@ -26,6 +26,8 @@
 #endif
 
 #include <windows.h>
+#include "Data/UnitFlags.hpp"
+#include "Function/MapUtils.hpp"
 #include "GUI/Common/UiProfilePolicy.hpp"
 #include "GUI/Win32/ControlIds.hpp"
 #include "GUI/Win32/UiSizeProfile.hpp"
@@ -60,6 +62,7 @@ public:
   static constexpr int kUnitWarningsListControlId = GUI::ControlIds::kMapUnitWarningsList;
   static constexpr int kUnitEventsListControlId = GUI::ControlIds::kMapUnitEventsList;
   static constexpr int kUnitCapacitiesLabelControlId = GUI::ControlIds::kMapUnitCapacitiesLabel;
+  static constexpr int kUnitFlagsLabelControlId = GUI::ControlIds::kMapUnitFlagsLabel;
 
   MapTabContent() = default;
   ~MapTabContent() = default;
@@ -240,6 +243,7 @@ private:
     const Region* region { nullptr };
     std::array<POINT, 6> polygon {};
     POINT center { 0, 0 };
+    int displayX { 0 };
   };
 
   AppData* appData_ { nullptr };
@@ -275,6 +279,13 @@ private:
   HWND selectedUnitLabel_ { nullptr };
   HWND unitCoordinatesLabel_ { nullptr };
   HWND unitFlagsLabel_ { nullptr };
+  struct UnitFlagDisplayPart
+  {
+    std::wstring text;
+    bool changed { false };
+    bool removed { false };
+  };
+  std::vector<UnitFlagDisplayPart> unitFlagDisplayParts_;
   HWND unitWarningLabel_ { nullptr };
   HWND ordersEditor_ { nullptr };
   HWND saveOrdersButton_ { nullptr };
@@ -329,6 +340,7 @@ private:
   int mapMaxY_ { 0 };
   int mapLeftPaddingColumns_ { 0 };
   int mapRightPaddingColumns_ { 0 };
+  std::optional<MapUtils::HorizontalWrap> horizontalWrap_;
   std::vector<RegionVisual> visibleRegions_;
   std::vector<std::pair<int, int>> movePathCoordinates_; // (x, y) pairs for move path
   bool movePathIsSail_ { false };
@@ -396,6 +408,10 @@ private:
   void clearUnitsList();
   void updateSelectedUnitFromList();
   void updateSelectedUnitDetailsByNumber(int unitNumber);
+  void updateUnitMovePath(const std::vector<std::wstring>& originOrders, int newUnitNumber,
+                          int x, int y, int z);
+  void updateUnitFlagsLabel(const UnitFlags& reportedFlags, const UnitFlags& afterOrderFlags);
+  void drawUnitFlagsLabel(const DRAWITEMSTRUCT& drawItem);
   void clearSelectedUnitDetails();
   void appendOrderLineToOrdersEditor(const std::wstring& orderLine);
   void navigateToSkillList(const std::wstring& skillToken);
@@ -440,6 +456,7 @@ private:
   void sortUnitsListByColumn(int columnIndex, bool ascending);
   void updateUnitsListSortHeaderMarkers();
   bool handleUnitsListHeaderDoubleClickNotify(int forcedColumnIndex = -1);
+  bool handleUnitsListContextMenuNotify();
   bool handleUnitSkillsContextMenuNotify();
   bool handleUnitWarningsContextMenuNotify();
   bool handleRegionItemsContextMenuNotify(HWND sourceList);

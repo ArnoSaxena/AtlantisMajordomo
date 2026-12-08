@@ -26,6 +26,7 @@ public:
   virtual bool listDirectory(const std::filesystem::path& path, std::vector<DirectoryEntry>& entries) const = 0;
   virtual bool remove(const std::filesystem::path& path) = 0;
   virtual bool rename(const std::filesystem::path& source, const std::filesystem::path& destination) = 0;
+  virtual bool copyFile(const std::filesystem::path& source, const std::filesystem::path& destination) = 0;
   virtual bool createDirectories(const std::filesystem::path& path) = 0;
   virtual bool readTextFile(const std::filesystem::path& path, std::wstring& content) const = 0;
   virtual bool writeTextFile(const std::filesystem::path& path, const std::wstring& content) = 0;

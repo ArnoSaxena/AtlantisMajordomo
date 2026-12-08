@@ -268,7 +268,7 @@ unit-reference consumption, and item tokens collected from supported orders.
 Cases use mock repositories and are tagged `[OrderItemTokenUtils]`.
 
 `Function/LocalEngineUtilsTests.cpp` covers local-engine settings persistence
-and run preparation/finalization through an in-memory mock of
+and order copying and run preparation/finalization through an in-memory mock of
 `LocalEngineFileOperations::IFileOperations`, including report selection,
 turn updates, and write failures.
 

@@ -9,6 +9,95 @@ struct TransportParserFixture {
   OrderParsingUtils::TransportOrder parsed;
 };
 
+TEST_CASE("TEACH parsing distinguishes existing and NEW students")
+{
+  std::vector<std::pair<int, bool>> students;
+  const std::vector<std::pair<int, bool>> expected { { 10, false }, { 7, true }, { 8, false } };
+
+  REQUIRE(OrderParsingUtils::tryParseTeachOrder(L"@TEACH 10 new 7 8", students));
+  CHECK(students == expected);
+}
+
+TEST_CASE("TEACH parsing rejects a NEW reference without a number")
+{
+  std::vector<std::pair<int, bool>> students;
+
+  CHECK_FALSE(OrderParsingUtils::tryParseTeachOrder(L"TEACH NEW", students));
+  CHECK(students.empty());
+}
+
+TEST_CASE("Rename order is appended to the origin unit outside FORM blocks")
+{
+  std::vector<std::wstring> orders { L"FORM 1", L"NAME UNIT \"Child\"", L"END" };
+  const std::vector<std::wstring> expected {
+    L"FORM 1", L"NAME UNIT \"Child\"", L"END", L"NAME UNIT \"New name\""
+  };
+
+  REQUIRE(OrderParsingUtils::appendNameUnitOrder(orders, 0, L"New name"));
+  CHECK(orders == expected);
+}
+
+TEST_CASE("Rename order is inserted into the requested FORM block")
+{
+  std::vector<std::wstring> orders { L"FORM 1", L"END", L"FORM 2", L"WORK", L"END" };
+  const std::vector<std::wstring> expected {
+    L"FORM 1", L"END", L"FORM 2", L"WORK", L"NAME UNIT \"Second\"", L"END"
+  };
+
+  REQUIRE(OrderParsingUtils::appendNameUnitOrder(orders, 2, L"Second"));
+  CHECK(orders == expected);
+}
+
+TEST_CASE("Rename order quotes and escapes the entered name")
+{
+  std::vector<std::wstring> orders;
+  const std::wstring name = L"The \"Guard\"\\North; home";
+
+  REQUIRE(OrderParsingUtils::appendNameUnitOrder(orders, 0, name));
+  std::vector<std::wstring> tokens;
+  std::vector<bool> quoted;
+  REQUIRE(OrderParsingUtils::tokenizeOrderLine(orders.front(), tokens, quoted));
+  REQUIRE(tokens.size() == 3);
+  const std::wstring parsedName = tokens[2];
+  CHECK(parsedName == name);
+}
+
+TEST_CASE("Rename order rejects an empty name without changing orders")
+{
+  std::vector<std::wstring> orders { L"WORK" };
+  const std::vector<std::wstring> expected = orders;
+
+  CHECK_FALSE(OrderParsingUtils::appendNameUnitOrder(orders, 0, L"  "));
+  CHECK(orders == expected);
+}
+
+TEST_CASE("Rename order rejects a missing FORM block without changing orders")
+{
+  std::vector<std::wstring> orders { L"FORM 1", L"END" };
+  const std::vector<std::wstring> expected = orders;
+
+  CHECK_FALSE(OrderParsingUtils::appendNameUnitOrder(orders, 2, L"Name"));
+  CHECK(orders == expected);
+}
+
+TEST_CASE("Rename order rejects a multiline name without changing orders")
+{
+  std::vector<std::wstring> orders { L"WORK" };
+  const std::vector<std::wstring> expected = orders;
+
+  CHECK_FALSE(OrderParsingUtils::appendNameUnitOrder(orders, 0, L"Name\nWORK"));
+  CHECK(orders == expected);
+}
+
+TEST_CASE("Rename order rejects an unfinished FORM block without changing orders")
+{
+  std::vector<std::wstring> orders { L"FORM 1", L"WORK" };
+  const std::vector<std::wstring> expected = orders;
+
+  CHECK_FALSE(OrderParsingUtils::appendNameUnitOrder(orders, 0, L"Name"));
+  CHECK(orders == expected);
+}
+
 TEST_CASE("OrderParsingUtils parses COMBAT skill command")
 {
   std::wstring skillOperand;
@@ -36,6 +125,68 @@ TEST_CASE("OrderParsingUtils does not parse a different command as COMBAT")
 {
   std::wstring skillOperand;
   CHECK_FALSE(OrderParsingUtils::tryParseCombatOrder(L"@STUDY FIRE", skillOperand));
+}
+
+TEST_CASE("OrderParsingUtils applies unit flag orders and supports repeat markers")
+{
+  UnitFlags flags;
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"@AVOID 1", flags));
+  CHECK(flags.avoid);
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"GUARD yes", flags));
+  CHECK(flags.guard);
+  CHECK_FALSE(flags.avoid);
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"BEHIND on", flags));
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"HOLD 0", flags));
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"NOAID true", flags));
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"NOCROSS off", flags));
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"SHARE 1", flags));
+  CHECK(flags.behind);
+  CHECK_FALSE(flags.hold);
+  CHECK(flags.noaid);
+  CHECK_FALSE(flags.nocross);
+  CHECK(flags.share);
+}
+
+TEST_CASE("OrderParsingUtils applies reveal, consume, and spoils resets")
+{
+  UnitFlags flags;
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"REVEAL FACTION", flags));
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"CONSUME UNIT", flags));
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"SPOILS FLY", flags));
+  CHECK(flags.reveal == UnitFlags::Reveal::Faction);
+  CHECK(flags.consume == UnitFlags::Consume::Unit);
+  CHECK(flags.spoils == UnitFlags::Spoils::Fly);
+
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"CONSUME FACTION", flags));
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"SPOILS WALK", flags));
+  CHECK(flags.consume == UnitFlags::Consume::Faction);
+  CHECK(flags.spoils == UnitFlags::Spoils::Walk);
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"SPOILS RIDE", flags));
+  CHECK(flags.spoils == UnitFlags::Spoils::Ride);
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"SPOILS SWIM", flags));
+  CHECK(flags.spoils == UnitFlags::Spoils::Swim);
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"SPOILS SAIL", flags));
+  CHECK(flags.spoils == UnitFlags::Spoils::Sail);
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"SPOILS ALL", flags));
+  CHECK(flags.spoils == UnitFlags::Spoils::All);
+
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"REVEAL", flags));
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"CONSUME", flags));
+  REQUIRE(OrderParsingUtils::applyUnitFlagOrder(L"SPOILS", flags));
+  CHECK(flags.reveal == UnitFlags::Reveal::NoArgument);
+  CHECK(flags.consume == UnitFlags::Consume::NoArgument);
+  CHECK(flags.spoils == UnitFlags::Spoils::All);
+}
+
+TEST_CASE("OrderParsingUtils leaves flags unchanged for malformed flag orders")
+{
+  UnitFlags flags;
+  flags.behind = true;
+  flags.reveal = UnitFlags::Reveal::Faction;
+  CHECK_FALSE(OrderParsingUtils::applyUnitFlagOrder(L"BEHIND maybe", flags));
+  CHECK_FALSE(OrderParsingUtils::applyUnitFlagOrder(L"REVEAL NONE", flags));
+  CHECK(flags.behind);
+  CHECK(flags.reveal == UnitFlags::Reveal::Faction);
 }
 
 TEST_CASE_METHOD(GiveParserFixture, "OrderParsingUtils GIVE parses unit quantity item")

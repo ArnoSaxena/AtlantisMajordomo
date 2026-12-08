@@ -26,9 +26,7 @@ struct UnitFixture
 {
   std::map<std::wstring, int> items { { L"SILV", 500 }, { L"IRON", 100 } };
   std::map<std::wstring, int> skills { { L"FIRE", 30 } };
-  std::vector<std::wstring> flags { L"behind" };
-  
-  Unit unit { 1000, L"Fighters", 5, 10, 1, 2, 1, flags, items, 500, 10000, 5000, 0, 0, skills, 8, 7, false };
+  Unit unit { 1000, L"Fighters", 5, 10, 1, 2, 1, items, 500, 10000, 5000, 0, 0, skills, 8, 7 };
 };
 
 TEST_CASE_METHOD(UnitFixture, "Unit can be constructed with all parameters", "[Unit]")
@@ -45,14 +43,67 @@ TEST_CASE_METHOD(UnitFixture, "Unit can be constructed with all parameters", "[U
   CHECK(unit.getCapacityRide() == 5000);
   CHECK(unit.getMonth() == 8);
   CHECK(unit.getYear() == 7);
-  CHECK_FALSE(unit.isOnGuard());
+  CHECK_FALSE(unit.getFlagsAfterOrders().guard);
 }
 
-TEST_CASE_METHOD(UnitFixture, "Unit flags are stored", "[Unit]")
+TEST_CASE_METHOD(UnitFixture, "Unit stores an independent snapshot of flags after orders", "[Unit]")
 {
-  const auto& flags = unit.getFlags();
-  CHECK(flags.size() == 1);
-  CHECK(flags[0] == L"behind");
+  UnitFlags flags;
+  flags.avoid = true;
+  flags.behind = true;
+  flags.guard = true;
+  flags.hold = true;
+  flags.noaid = true;
+  flags.nocross = true;
+  flags.share = true;
+  flags.reveal = UnitFlags::Reveal::Faction;
+  flags.spoils = UnitFlags::Spoils::Sail;
+  flags.consume = UnitFlags::Consume::Unit;
+  unit.setFlagsAfterOrders(flags);
+
+  flags.avoid = false;
+  flags.reveal = UnitFlags::Reveal::Unset;
+  const auto& stored = unit.getFlagsAfterOrders();
+  CHECK(stored.avoid);
+  CHECK(stored.behind);
+  CHECK(stored.guard);
+  CHECK(stored.hold);
+  CHECK(stored.noaid);
+  CHECK(stored.nocross);
+  CHECK(stored.share);
+  CHECK(stored.reveal == UnitFlags::Reveal::Faction);
+  CHECK(stored.spoils == UnitFlags::Spoils::Sail);
+  CHECK(stored.consume == UnitFlags::Consume::Unit);
+}
+
+TEST_CASE_METHOD(UnitFixture, "Unit flags after orders do not replace report flags", "[Unit]")
+{
+  UnitFlags reportFlags;
+  reportFlags.behind = true;
+  reportFlags.reveal = UnitFlags::Reveal::Faction;
+  unit.setFlags(reportFlags);
+  UnitFlags flagsAfterOrders;
+  flagsAfterOrders.guard = true;
+  unit.setFlagsAfterOrders(flagsAfterOrders);
+
+  CHECK(unit.getFlagsAfterOrders().guard);
+  CHECK_FALSE(unit.getFlags().guard);
+  CHECK(unit.getFlags().behind);
+  CHECK(unit.getFlags().reveal == UnitFlags::Reveal::Faction);
+}
+
+TEST_CASE_METHOD(UnitFixture, "Unit initializes both flag snapshots from reported flags", "[Unit]")
+{
+  UnitFlags reportFlags;
+  reportFlags.behind = true;
+  reportFlags.consume = UnitFlags::Consume::NoArgument;
+  Unit reportedUnit { 1001, L"Reported", 5, 10, 1, 2, 1, items,
+                      500, 10000, 5000, 0, 0, skills, 8, 7, reportFlags };
+
+  CHECK(reportedUnit.getFlags().behind);
+  CHECK(reportedUnit.getFlagsAfterOrders().behind);
+  CHECK(reportedUnit.getFlags().consume == UnitFlags::Consume::NoArgument);
+  CHECK(reportedUnit.getFlagsAfterOrders().consume == UnitFlags::Consume::NoArgument);
 }
 
 TEST_CASE_METHOD(UnitFixture, "Unit items are stored", "[Unit]")
@@ -147,36 +198,14 @@ TEST_CASE_METHOD(UnitFixture, "Unit month and year can be set", "[Unit]")
   CHECK(unit.getYear() == 10);
 }
 
-TEST_CASE_METHOD(UnitFixture, "Unit on guard flag can be set", "[Unit]")
+TEST_CASE_METHOD(UnitFixture, "Unit guard flag can be cleared", "[Unit]")
 {
-  unit.setOnGuard(true);
-  CHECK(unit.isOnGuard());
-}
-
-TEST_CASE_METHOD(UnitFixture, "Unit can add flag", "[Unit]")
-{
-  unit.clearFlags();
-  unit.addFlag(L"avoid");
-  
-  const auto& flags = unit.getFlags();
-  CHECK(flags.size() == 1);
-  CHECK(flags[0] == L"avoid");
-}
-
-TEST_CASE_METHOD(UnitFixture, "Unit can add multiple flags", "[Unit]")
-{
-  unit.clearFlags();
-  unit.addFlag(L"avoid");
-  unit.addFlag(L"behind");
-  
-  const auto& flags = unit.getFlags();
-  CHECK(flags.size() == 2);
-}
-
-TEST_CASE_METHOD(UnitFixture, "Unit can clear flags", "[Unit]")
-{
-  unit.clearFlags();
-  CHECK(unit.getFlags().empty());
+  UnitFlags flags;
+  flags.guard = true;
+  unit.setFlagsAfterOrders(flags);
+  flags.guard = false;
+  unit.setFlagsAfterOrders(flags);
+  CHECK_FALSE(unit.getFlagsAfterOrders().guard);
 }
 
 TEST_CASE_METHOD(UnitFixture, "Unit can set items", "[Unit]")
@@ -353,9 +382,8 @@ TEST_CASE_METHOD(UnitFixture, "Unit supports copy assignment", "[Unit]")
 {
   std::map<std::wstring, int> emptyItems;
   std::map<std::wstring, int> emptySkills;
-  std::vector<std::wstring> emptyFlags;
   
-  Unit other { 2000, L"Archers", 6, 20, 3, 4, 2, emptyFlags, emptyItems, 400, 8000, 3000, 0, 0, emptySkills, 9, 8, true };
+  Unit other { 2000, L"Archers", 6, 20, 3, 4, 2, emptyItems, 400, 8000, 3000, 0, 0, emptySkills, 9, 8 };
   
   other = unit;
   

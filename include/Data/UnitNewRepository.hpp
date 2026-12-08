@@ -66,7 +66,7 @@ public:
            int xCoordinate,
            int yCoordinate,
            int zCoordinate,
-           std::vector<std::wstring> flags,
+           UnitFlags flags,
            std::map<std::wstring, int> itemCounts,
            int weight,
            int capacityWalk,

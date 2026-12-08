@@ -27,9 +27,17 @@
 #include <vector>
 
 class Faction;
+struct UnitFlags;
 
 namespace StringUtils
 {
+    struct UnitFlagDisplayEntry
+    {
+        std::wstring text;
+        bool changed { false };
+        bool removed { false };
+    };
+
     // Returns a lowercased copy of the string.
     std::wstring toLower(std::wstring value);
 
@@ -62,6 +70,9 @@ namespace StringUtils
     std::vector<std::wstring> splitByComma(const std::wstring& text);
     // Joins lines with the given separator (default CRLF).
     std::wstring joinLines(const std::vector<std::wstring>& lines, const std::wstring& separator = L"\r\n");
+    std::vector<UnitFlagDisplayEntry> getUnitFlagDisplayEntries(const UnitFlags& flags,
+                                                                const UnitFlags& reportedFlags);
+    std::wstring formatUnitFlags(const UnitFlags& flags);
     // Splits text into non-empty, trimmed lines, treating both CRLF and LF as line endings.
     std::vector<std::wstring> splitLines(const std::wstring& text);
     // Returns an uppercased copy of the string.

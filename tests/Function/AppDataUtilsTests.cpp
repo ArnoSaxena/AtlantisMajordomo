@@ -52,7 +52,7 @@ struct AppDataUtilsFixture
   UnitRepository units;
   UnitNewRepository newUnits;
 
-  std::vector<std::wstring> emptyFlags;
+  UnitFlags emptyFlags;
   std::map<std::wstring, int> emptyItems;
   std::map<std::wstring, int> emptySkills;
 
@@ -135,7 +135,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod r
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod collects unit warnings from latest period")
 {
-  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit = units.findByNumber(101);
   REQUIRE(unit != nullptr);
   unit->addWarning(L"Test warning 1");
@@ -167,7 +167,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod c
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod collects both unit and new unit warnings")
 {
-  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit = units.findByNumber(101);
   REQUIRE(unit != nullptr);
   unit->addWarning(L"Unit warning");
@@ -188,7 +188,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod c
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod preserves unit coordinates")
 {
-  units.add(101, L"Unit Name", 1, 0, 5, 15, 3, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit Name", 1, 0, 5, 15, 3, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit = units.findByNumber(101);
   REQUIRE(unit != nullptr);
   unit->addWarning(L"Test warning");
@@ -225,7 +225,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningUnitNumbersForLate
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningUnitNumbersForLatestPeriod returns unique unit numbers")
 {
-  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit = units.findByNumber(101);
   REQUIRE(unit != nullptr);
   unit->addWarning(L"Warning 1");
@@ -240,7 +240,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningUnitNumbersForLate
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningUnitNumbersForLatestPeriod deduplicates unit numbers")
 {
-  units.add(101, L"Unit 1", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit 1", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit1 = units.findByNumber(101);
   REQUIRE(unit1 != nullptr);
   unit1->addWarning(L"Warning 1");
@@ -259,13 +259,13 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningUnitNumbersForLate
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningUnitNumbersForLatestPeriod returns deduplicated list")
 {
-  units.add(101, L"Unit 1", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit 1", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit1 = units.findByNumber(101);
   REQUIRE(unit1 != nullptr);
   unit1->addWarning(L"Warning 1");
   unit1->addWarning(L"Warning 2");
   
-  units.add(102, L"Unit 2", 1, 0, 15, 25, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(102, L"Unit 2", 1, 0, 15, 25, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit2 = units.findByNumber(102);
   REQUIRE(unit2 != nullptr);
   unit2->addWarning(L"Warning 3");
@@ -285,7 +285,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningUnitNumbersForLate
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils buildDateLabelText with valid date format")
 {
-  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 3, 7, false);
+  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 3, 7);
   
   std::wstring result = AppDataUtils::buildDateLabelText(&appData);
   
@@ -294,7 +294,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils buildDateLabelText with vali
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils buildDateLabelText prefers latest period between reports and battles")
 {
-  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 3, 7, false);
+  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 3, 7);
   
   std::wstring result = AppDataUtils::buildDateLabelText(&appData);
   
@@ -352,7 +352,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils WarningRow with large coordi
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod with multiple warnings per unit")
 {
-  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit = units.findByNumber(101);
   REQUIRE(unit != nullptr);
   
@@ -374,7 +374,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod w
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod maintains warning text exactly")
 {
-  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit = units.findByNumber(101);
   REQUIRE(unit != nullptr);
   
@@ -389,12 +389,12 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod m
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod ignores units with no warnings")
 {
-  units.add(101, L"Unit with warning", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit with warning", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit1 = units.findByNumber(101);
   REQUIRE(unit1 != nullptr);
   unit1->addWarning(L"Has warning");
   
-  units.add(102, L"Unit without warning", 1, 0, 15, 25, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(102, L"Unit without warning", 1, 0, 15, 25, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   
   auto warnings = AppDataUtils::getWarningsForLatestPeriod(appData);
   
@@ -409,12 +409,12 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod i
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningUnitNumbersForLatestPeriod maintains order of discovery")
 {
-  units.add(105, L"Unit 1", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(105, L"Unit 1", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit1 = units.findByNumber(105);
   REQUIRE(unit1 != nullptr);
   unit1->addWarning(L"Warning 1");
   
-  units.add(103, L"Unit 2", 1, 0, 15, 25, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(103, L"Unit 2", 1, 0, 15, 25, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit2 = units.findByNumber(103);
   REQUIRE(unit2 != nullptr);
   unit2->addWarning(L"Warning 2");
@@ -428,7 +428,7 @@ TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningUnitNumbersForLate
 
 TEST_CASE_METHOD(AppDataUtilsFixture, "AppDataUtils getWarningsForLatestPeriod empty warning text allowed")
 {
-  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+  units.add(101, L"Unit Name", 1, 0, 10, 20, 1, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
   Unit* unit = units.findByNumber(101);
   REQUIRE(unit != nullptr);
   unit->addWarning(L"");

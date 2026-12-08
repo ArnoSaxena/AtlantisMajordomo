@@ -22,30 +22,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "GUI/Common/MapLayoutPolicy.hpp"
 
-TEST_CASE("MapLayoutPolicy does not mirror a single-column map into itself", "[MapLayoutPolicy]")
-{
-  const bool shouldMirror =
-    MapLayoutPolicy::shouldMirrorRightEdgeRegions(4, 4, 3);
-
-  CHECK_FALSE(shouldMirror);
-}
-
-TEST_CASE("MapLayoutPolicy mirrors a multi-column map when left padding is available", "[MapLayoutPolicy]")
-{
-  const bool shouldMirror =
-    MapLayoutPolicy::shouldMirrorRightEdgeRegions(4, 5, 3);
-
-  CHECK(shouldMirror);
-}
-
-TEST_CASE("MapLayoutPolicy does not mirror a map without left padding", "[MapLayoutPolicy]")
-{
-  const bool shouldMirror =
-    MapLayoutPolicy::shouldMirrorRightEdgeRegions(4, 5, 0);
-
-  CHECK_FALSE(shouldMirror);
-}
-
 TEST_CASE("MapLayoutPolicy preserves section heights when they fit the sidebar", "[MapLayoutPolicy]")
 {
   const std::array<int, 3> preferred { 100, 150, 50 };

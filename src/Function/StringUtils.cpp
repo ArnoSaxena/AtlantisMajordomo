@@ -22,6 +22,7 @@
 #include "Function/StringUtils.hpp"
 
 #include "Data/Faction.hpp"
+#include "Data/UnitFlags.hpp"
 
 #include <algorithm>
 #include <map>
@@ -102,6 +103,79 @@ namespace StringUtils
             text += lines[index];
         }
         return text;
+    }
+
+    std::vector<UnitFlagDisplayEntry> getUnitFlagDisplayEntries(const UnitFlags& flags,
+                                                                const UnitFlags& reportedFlags)
+    {
+        std::vector<UnitFlagDisplayEntry> entries;
+        const auto appendBoolean = [&entries](const wchar_t* text, bool current, bool reported)
+        {
+            if (current || reported)
+            {
+                entries.push_back({ text, current != reported, !current && reported });
+            }
+        };
+        appendBoolean(L"on guard", flags.guard, reportedFlags.guard);
+        appendBoolean(L"avoiding", flags.avoid, reportedFlags.avoid);
+        appendBoolean(L"behind", flags.behind, reportedFlags.behind);
+        appendBoolean(L"holding", flags.hold, reportedFlags.hold);
+        appendBoolean(L"receiving no aid", flags.noaid, reportedFlags.noaid);
+        appendBoolean(L"won't cross water", flags.nocross, reportedFlags.nocross);
+        appendBoolean(L"sharing", flags.share, reportedFlags.share);
+        switch (flags.reveal)
+        {
+        case UnitFlags::Reveal::Unit:
+            entries.push_back({ L"revealing unit", flags.reveal != reportedFlags.reveal });
+            break;
+        case UnitFlags::Reveal::Faction:
+            entries.push_back({ L"revealing faction", flags.reveal != reportedFlags.reveal });
+            break;
+        default: break;
+        }
+        switch (flags.consume)
+        {
+        case UnitFlags::Consume::Unit:
+            entries.push_back({ L"consuming unit's food", flags.consume != reportedFlags.consume });
+            break;
+        case UnitFlags::Consume::Faction:
+            entries.push_back({ L"consuming faction's food", flags.consume != reportedFlags.consume });
+            break;
+        default: break;
+        }
+        switch (flags.spoils)
+        {
+        case UnitFlags::Spoils::None:
+            entries.push_back({ L"weightless battle spoils", flags.spoils != reportedFlags.spoils });
+            break;
+        case UnitFlags::Spoils::Walk:
+            entries.push_back({ L"walking battle spoils", flags.spoils != reportedFlags.spoils });
+            break;
+        case UnitFlags::Spoils::Ride:
+            entries.push_back({ L"riding battle spoils", flags.spoils != reportedFlags.spoils });
+            break;
+        case UnitFlags::Spoils::Fly:
+            entries.push_back({ L"flying battle spoils", flags.spoils != reportedFlags.spoils });
+            break;
+        case UnitFlags::Spoils::Swim:
+            entries.push_back({ L"swimming battle spoils", flags.spoils != reportedFlags.spoils });
+            break;
+        case UnitFlags::Spoils::Sail:
+            entries.push_back({ L"sailing battle spoils", flags.spoils != reportedFlags.spoils });
+            break;
+        default: break;
+        }
+        return entries;
+    }
+
+    std::wstring formatUnitFlags(const UnitFlags& flags)
+    {
+        std::vector<std::wstring> values;
+        for (const UnitFlagDisplayEntry& entry : getUnitFlagDisplayEntries(flags, flags))
+        {
+            values.push_back(entry.text);
+        }
+        return joinLines(values, L", ");
     }
 
     std::wstring toLower(std::wstring value)

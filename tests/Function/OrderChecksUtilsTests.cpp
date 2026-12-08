@@ -146,11 +146,10 @@ struct OrderChecksUtilsFixture
   {
     auto unit = std::make_unique<Unit>(
       unitNumber, L"Test Unit", 1, 0, unitNumber, 0, 1,
-      std::vector<std::wstring>{},
       std::map<std::wstring, int>{},
       0, 0, 0, 0, 0,
       std::map<std::wstring, int>{},
-      6, 10, false);
+      6, 10);
     Unit* result = unit.get();
     ownedUnits.push_back(std::move(unit));
     units.entries.push_back(result);
@@ -161,7 +160,7 @@ struct OrderChecksUtilsFixture
   {
     auto unit = std::make_unique<UnitNew>(
       unitNumber, L"Test New Unit", 0, unitNumber, 0, 1,
-      std::vector<std::wstring>{},
+      UnitFlags{},
       std::map<std::wstring, int>{},
       0, 0, 0, 0, 0,
       std::map<std::wstring, int>{},

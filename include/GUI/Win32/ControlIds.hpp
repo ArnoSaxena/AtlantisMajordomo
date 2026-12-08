@@ -47,6 +47,7 @@ constexpr int kMapUnitErrorsList = 2311;
 constexpr int kMapUnitDetailsTabs = 2312;
 constexpr int kMapUnitWarningsList = 2313;
 constexpr int kMapUnitEventsList = 2314;
+constexpr int kMapUnitFlagsLabel = 2315;
 
 constexpr int kItemsList = 2401;
 constexpr int kItemsSaveButton = 2402;
@@ -98,7 +99,7 @@ constexpr int kSettingsOtherFactionUnitColorEdit = 5027;
 constexpr int kSettingsAlternateUnitRowBackgroundColorEdit = 5028;
 constexpr int kSettingsGuardedRegionBorderColorEdit = 5029;
 
-constexpr std::array<int, 60> kAll = {
+constexpr std::array<int, 61> kAll = {
   kMainTabView,
   kReportsList,
   kReportsRemoveButton,
@@ -117,6 +118,7 @@ constexpr std::array<int, 60> kAll = {
   kMapUnitDetailsTabs,
   kMapUnitWarningsList,
   kMapUnitEventsList,
+  kMapUnitFlagsLabel,
   kItemsList,
   kItemsSaveButton,
   kSkillsList,

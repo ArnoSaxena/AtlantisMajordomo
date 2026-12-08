@@ -10,10 +10,22 @@ class IFileOperations;
 
 namespace LocalEngineRunUtils
 {
+enum class LocalFolderStatus
+{
+  Existing,
+  Missing,
+  Unavailable,
+};
+
+LocalFolderStatus localFolderStatus(const std::filesystem::path& folder);
+LocalFolderStatus localFolderStatus(const std::filesystem::path& folder,
+                                    LocalEngineFileOperations::IFileOperations& fileOperations);
+
 enum class RunStatus
 {
   Success,
   EngineFolderError,
+  PlayerStateError,
   PreparationError,
   ReportNotFound,
   InvalidReportDate,
@@ -29,6 +41,16 @@ struct FinalizeResult
   int currentTurn { 0 };
 };
 
+bool copyOrders(const std::filesystem::path& enginePath,
+                const std::filesystem::path& sourcePath,
+                int factionNumber,
+                std::filesystem::path& destination);
+bool copyOrders(const std::filesystem::path& enginePath,
+                const std::filesystem::path& sourcePath,
+                int factionNumber,
+                std::filesystem::path& destination,
+                LocalEngineFileOperations::IFileOperations& fileOperations);
+// Updates submitted factions' LastOrders in the current player output before rotating files.
 RunStatus prepareRun(const std::filesystem::path& enginePath);
 RunStatus prepareRun(const std::filesystem::path& enginePath,
                      LocalEngineFileOperations::IFileOperations& fileOperations);

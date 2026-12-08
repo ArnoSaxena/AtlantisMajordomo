@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cwctype>
 #include <set>
+#include <utility>
 
 namespace OrderParsingUtils
 {
@@ -161,6 +162,158 @@ bool tryExtractOrderKeywordUpper(const std::wstring& orderLine, std::wstring& ke
   return !keyword.empty();
 }
 
+bool applyUnitFlagOrder(const std::wstring& orderLine, UnitFlags& flags)
+{
+  std::vector<std::wstring> tokens;
+  std::vector<bool> tokenWasQuoted;
+  if (!tokenizeOrderLine(orderLine, tokens, tokenWasQuoted) || tokens.empty())
+  {
+    return false;
+  }
+
+  std::size_t tokenIndex = 0;
+  if (!tokens.front().empty() && tokens.front().front() == L'@')
+  {
+    if (tokens.front().size() == 1)
+    {
+      tokenIndex = 1;
+    }
+    else
+    {
+      tokens.front().erase(tokens.front().begin());
+    }
+  }
+
+  if (tokenIndex >= tokens.size())
+  {
+    return false;
+  }
+
+  const std::wstring keyword = StringUtils::toUpper(tokens[tokenIndex]);
+  const std::size_t operandCount = tokens.size() - tokenIndex - 1;
+  const auto parseBoolean = [&tokens, tokenIndex](bool& value)
+  {
+    if (tokens.size() != tokenIndex + 2)
+    {
+      return false;
+    }
+    const std::wstring normalized = StringUtils::toUpper(tokens[tokenIndex + 1]);
+    if (normalized == L"TRUE" || normalized == L"T" || normalized == L"ON" ||
+        normalized == L"YES" || normalized == L"1")
+    {
+      value = true;
+      return true;
+    }
+    if (normalized == L"FALSE" || normalized == L"F" || normalized == L"OFF" ||
+        normalized == L"NO" || normalized == L"0")
+    {
+      value = false;
+      return true;
+    }
+    return false;
+  };
+
+  bool value = false;
+  if (keyword == L"AVOID")
+  {
+    if (!parseBoolean(value)) return false;
+    flags.avoid = value;
+    if (value) flags.guard = false;
+    return true;
+  }
+  if (keyword == L"BEHIND")
+  {
+    if (!parseBoolean(flags.behind)) return false;
+    return true;
+  }
+  if (keyword == L"GUARD")
+  {
+    if (!parseBoolean(value)) return false;
+    flags.guard = value;
+    if (value) flags.avoid = false;
+    return true;
+  }
+  if (keyword == L"HOLD")
+  {
+    return parseBoolean(flags.hold);
+  }
+  if (keyword == L"NOAID")
+  {
+    return parseBoolean(flags.noaid);
+  }
+  if (keyword == L"NOCROSS")
+  {
+    return parseBoolean(flags.nocross);
+  }
+  if (keyword == L"SHARE")
+  {
+    return parseBoolean(flags.share);
+  }
+  if (keyword == L"REVEAL")
+  {
+    if (operandCount == 0)
+    {
+      flags.reveal = UnitFlags::Reveal::NoArgument;
+      return true;
+    }
+    if (operandCount != 1) return false;
+    const std::wstring argument = StringUtils::toUpper(tokens[tokenIndex + 1]);
+    if (argument == L"UNIT")
+    {
+      flags.reveal = UnitFlags::Reveal::Unit;
+      return true;
+    }
+    if (argument == L"FACTION")
+    {
+      flags.reveal = UnitFlags::Reveal::Faction;
+      return true;
+    }
+    return false;
+  }
+  if (keyword == L"CONSUME")
+  {
+    if (operandCount == 0)
+    {
+      flags.consume = UnitFlags::Consume::NoArgument;
+      return true;
+    }
+    if (operandCount != 1) return false;
+    const std::wstring argument = StringUtils::toUpper(tokens[tokenIndex + 1]);
+    if (argument == L"UNIT")
+    {
+      flags.consume = UnitFlags::Consume::Unit;
+      return true;
+    }
+    if (argument == L"FACTION")
+    {
+      flags.consume = UnitFlags::Consume::Faction;
+      return true;
+    }
+    return false;
+  }
+  if (keyword == L"SPOILS")
+  {
+    if (operandCount == 0)
+    {
+      flags.spoils = UnitFlags::Spoils::All;
+      return true;
+    }
+    if (operandCount != 1) return false;
+    const std::wstring argument = StringUtils::toUpper(tokens[tokenIndex + 1]);
+    if (argument == L"NONE") flags.spoils = UnitFlags::Spoils::None;
+    else if (argument == L"WALK") flags.spoils = UnitFlags::Spoils::Walk;
+    else if (argument == L"RIDE") flags.spoils = UnitFlags::Spoils::Ride;
+    else if (argument == L"FLY") flags.spoils = UnitFlags::Spoils::Fly;
+    else if (argument == L"SWIM") flags.spoils = UnitFlags::Spoils::Swim;
+    else if (argument == L"SAIL") flags.spoils = UnitFlags::Spoils::Sail;
+    else if (argument == L"ALL") flags.spoils = UnitFlags::Spoils::All;
+    else return false;
+    return true;
+  }
+
+  return false;
+}
+
 bool tryParseCombatOrder(const std::wstring& orderLine, std::wstring& skillOperand)
 {
   skillOperand.clear();
@@ -202,6 +355,43 @@ bool tryParseCombatOrder(const std::wstring& orderLine, std::wstring& skillOpera
   }
 
   return true;
+}
+
+bool tryParseTeachOrder(const std::wstring& orderLine, std::vector<std::pair<int, bool>>& students)
+{
+  students.clear();
+  std::vector<std::wstring> tokens;
+  std::vector<bool> quoted;
+  if (!tokenizeOrderLine(orderLine, tokens, quoted) || tokens.empty())
+  {
+    return false;
+  }
+  std::size_t index = 0;
+  if (!tokens.front().empty() && tokens.front().front() == L'@')
+  {
+    if (tokens.front().size() == 1)
+      index = 1;
+    else
+      tokens.front().erase(tokens.front().begin());
+  }
+  if (index >= tokens.size() || StringUtils::toUpper(tokens[index]) != L"TEACH")
+  {
+    return false;
+  }
+  for (++index; index < tokens.size(); ++index)
+  {
+    const bool isNew = StringUtils::toUpper(tokens[index]) == L"NEW";
+    if (isNew && ++index >= tokens.size())
+    {
+      break;
+    }
+    int number = 0;
+    if (tryParseIntStrict(tokens[index], number) && number > 0)
+    {
+      students.emplace_back(number, isNew);
+    }
+  }
+  return !students.empty();
 }
 
 bool tryParseFormNewUnitLine(const std::wstring& orderLine, int& newUnitNumber)
@@ -341,6 +531,57 @@ std::vector<std::wstring> extractFormNewUnitBlock(const std::vector<std::wstring
   }
 
   return blockLines;
+}
+
+bool appendNameUnitOrder(std::vector<std::wstring>& orders, int formUnitNumber,
+                         const std::wstring& name)
+{
+  if (formUnitNumber < 0 || StringUtils::trimWhitespace(name).empty() ||
+      name.find_first_of(L"\r\n") != std::wstring::npos)
+  {
+    return false;
+  }
+
+  std::size_t insertionIndex = orders.size();
+  bool insideForm = false;
+  bool foundForm = false;
+  int currentForm = 0;
+  for (std::size_t index = 0; index < orders.size(); ++index)
+  {
+    if (!insideForm)
+    {
+      if (tryParseFormNewUnitLine(orders[index], currentForm))
+      {
+        insideForm = true;
+      }
+    }
+    else if (StringUtils::toUpper(StringUtils::trimWhitespace(orders[index])) == L"END")
+    {
+      if (currentForm == formUnitNumber && formUnitNumber > 0 && !foundForm)
+      {
+        insertionIndex = index;
+        foundForm = true;
+      }
+      insideForm = false;
+    }
+  }
+  if (insideForm || (formUnitNumber > 0 && !foundForm))
+  {
+    return false;
+  }
+
+  std::wstring order = L"NAME UNIT \"";
+  for (const wchar_t ch : name)
+  {
+    if (ch == L'\\' || ch == L'"')
+    {
+      order += L'\\';
+    }
+    order += ch;
+  }
+  order += L'"';
+  orders.insert(orders.begin() + insertionIndex, std::move(order));
+  return true;
 }
 
 bool isMonthLongOrderLine(const std::wstring& orderLine)

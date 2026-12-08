@@ -132,17 +132,16 @@ struct UnitFields
   int number { 42 };
   std::wstring name { L"Guard" };
   int faction { 12 }, structure { 5 }, x { -2 }, y { 4 }, z { 1 };
-  Strings flags { L"holding", L"avoiding" };
   Counts items {{ L"SILV", 100 }, { L"WOOD", 3 }};
   int weight { 9 }, walk { 10 }, ride { 20 }, fly { 30 }, swim { 40 };
   Counts skills {{ L"COMB", 90 }};
   int month { 8 }, year { 7 };
-  bool guard { false };
+  UnitFlags reportedFlags;
 };
 
 struct UnitMock : Unit, UnitFields
 {
-  UnitMock() : Unit(0, L"", 0, 0, 0, 0, 1, {}, {}, 0, 0, 0, 0, 0, {}, 0, 0) {}
+  UnitMock() : Unit(0, L"", 0, 0, 0, 0, 1, {}, 0, 0, 0, 0, 0, {}, 0, 0) {}
 
   int getUnitNumber() const override { return number; }
   const std::wstring& getUnitName() const override { return name; }
@@ -151,7 +150,6 @@ struct UnitMock : Unit, UnitFields
   int getXCoordinate() const override { return x; }
   int getYCoordinate() const override { return y; }
   int getZCoordinate() const override { return z; }
-  const Strings& getFlags() const override { return flags; }
   const Counts& getItems() const override { return items; }
   int getWeight() const override { return weight; }
   int getCapacityWalk() const override { return walk; }
@@ -163,10 +161,8 @@ struct UnitMock : Unit, UnitFields
   const Strings& getOrders() const override { return orders; }
   int getMonth() const override { return month; }
   int getYear() const override { return year; }
-  bool isOnGuard() const override { return guard; }
   void setOrders(Strings value) override { orders = std::move(value); }
   void setCanStudySkillTokens(Strings value) override { canStudy = std::move(value); }
-  void setOnGuard(bool value) override { guard = value; }
 
   Strings orders, canStudy;
 };
@@ -182,7 +178,6 @@ struct UnitNewMock : UnitNew, UnitFields
   int getXCoordinate() const override { return x; }
   int getYCoordinate() const override { return y; }
   int getZCoordinate() const override { return z; }
-  const Strings& getFlags() const override { return flags; }
   const Counts& getItems() const override { return items; }
   int getWeight() const override { return weight; }
   int getCapacityWalk() const override { return walk; }
@@ -408,17 +403,24 @@ struct RegionRepositoryMock : RepositoryMock<RegionRepository, Region>
 struct UnitRepositoryMock : RepositoryMock<UnitRepository, Unit>
 {
   bool add(int number, std::wstring name, int faction, int structure, int x, int y, int z,
-           Strings flags, Counts items, int weight, int walk, int ride, int fly, int swim,
-           Counts skills, int month, int year, bool guard) override
+           Counts items, int weight, int walk, int ride, int fly, int swim,
+           Counts skills, int month, int year, UnitFlags flags) override
   {
+    if (!addSucceeds) return false;
     added.push_back({ number, std::move(name), faction, structure, x, y, z,
-      std::move(flags), std::move(items), weight, walk, ride, fly, swim,
-      std::move(skills), month, year, guard });
+      std::move(items), weight, walk, ride, fly, swim,
+      std::move(skills), month, year, flags });
+    if (found)
+    {
+      found->setFlags(flags);
+      found->setFlagsAfterOrders(flags);
+    }
     return true;
   }
   Unit* findByNumber(int) override { return found; }
 
   Unit* found { nullptr };
+  bool addSucceeds { true };
   std::vector<UnitFields> added;
 };
 
@@ -427,7 +429,7 @@ struct NewUnitInput
   int number;
   std::wstring name;
   int structure, x, y, z;
-  Strings flags;
+  UnitFlags flags;
   Counts items;
   int weight, walk, ride, fly, swim;
   Counts skills;
@@ -437,7 +439,7 @@ struct NewUnitInput
 struct UnitNewRepositoryMock : RepositoryMock<UnitNewRepository, UnitNew>
 {
   bool add(int number, std::wstring name, int structure, int x, int y, int z,
-           Strings flags, Counts items, int weight, int walk, int ride, int fly, int swim,
+           UnitFlags flags, Counts items, int weight, int walk, int ride, int fly, int swim,
            Counts skills, int month, int year, int origin) override
   {
     if (!acceptAdd) return false;
@@ -735,10 +737,13 @@ const wchar_t* const unitJson = LR"({
   "units": [{"number":99,"name":"Recovered unit","factionNumber":13,"structureId":17,
     "x":-6,"y":8,"z":2,"month":9,"year":10,"weight":81,
     "capacityWalk":82,"capacityRide":83,"capacityFly":84,"capacitySwim":85,
-    "flags":["guarding","revealing"],"items":{"silv":71,"WOOD":0,"IRON":-4},
+    "items":{"silv":71,"WOOD":0,"IRON":-4},
     "skills":["Combat [comb] 180","Invalid skill","Empty [NONE] 0"],
     "combatMagicSkill":"FIRE","canStudySkills":["TACT"],"orders":["@STUDY COMB","NAME UNIT \"North\""],
-    "onGuard":true}]
+    "flags":{"avoid":false,"behind":true,"guard":true,"hold":false,
+      "noaid":false,"nocross":false,"share":false,"reveal":2,"spoils":7,"consume":1},
+    "flagsAfterOrders":{"avoid":false,"behind":false,"guard":true,"hold":false,
+      "noaid":false,"nocross":false,"share":false,"reveal":0,"spoils":0,"consume":0}}]
 })";
 
 const wchar_t* const newUnitJson = LR"({
@@ -934,14 +939,118 @@ TEST_CASE_METHOD(SerializerFixture, "DataSerializer saves region economy, exits,
 
 TEST_CASE_METHOD(SerializerFixture, "DataSerializer saves unit inventory, training, and guard status", "[DataSerializer]")
 {
-  unit.guard = true;
+  UnitFlags flags;
+  flags.guard = true;
+  unit.setFlagsAfterOrders(flags);
   unit.setCombatMagicSkill(L"FIRE");
   units.entries = { &unit };
   const std::wstring saved = savedArray(L"units");
   CHECK(saved.find(L"\"items\": {\"SILV\": 100, \"WOOD\": 3}") != std::wstring::npos);
   CHECK(saved.find(L"\"skills\": [\"COMB [COMB] 90\"]") != std::wstring::npos);
   CHECK(saved.find(L"\"combatMagicSkill\": \"FIRE\"") != std::wstring::npos);
-  CHECK(saved.find(L"\"onGuard\": true") != std::wstring::npos);
+  CHECK(saved.find(L"\"guard\":true") != std::wstring::npos);
+  CHECK(saved.find(L"\"onGuard\"") == std::wstring::npos);
+  CHECK(saved.find(L"\"reportFlagTexts\"") == std::wstring::npos);
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer round-trips typed unit flags", "[DataSerializer][UnitFlags]")
+{
+  UnitFlags reportFlags;
+  reportFlags.behind = true;
+  reportFlags.reveal = UnitFlags::Reveal::Unit;
+  reportFlags.spoils = UnitFlags::Spoils::All;
+  unit.setFlags(reportFlags);
+  UnitFlags original;
+  original.avoid = true;
+  original.behind = true;
+  original.guard = true;
+  original.hold = true;
+  original.noaid = true;
+  original.nocross = true;
+  original.share = true;
+  original.reveal = UnitFlags::Reveal::Faction;
+  original.spoils = UnitFlags::Spoils::Swim;
+  original.consume = UnitFlags::Consume::Unit;
+  unit.setFlagsAfterOrders(original);
+  units.entries = { &unit };
+  REQUIRE(save());
+  const std::wstring saved = services.output.str();
+  unit.setFlags(UnitFlags {});
+  unit.setFlagsAfterOrders(UnitFlags {});
+
+  REQUIRE(load(saved));
+  CHECK(unit.getFlags().behind);
+  CHECK_FALSE(unit.getFlags().guard);
+  CHECK(unit.getFlags().reveal == UnitFlags::Reveal::Unit);
+  CHECK(unit.getFlags().spoils == UnitFlags::Spoils::All);
+  const UnitFlags& restored = unit.getFlagsAfterOrders();
+  CHECK(restored.avoid);
+  CHECK(restored.behind);
+  CHECK(restored.guard);
+  CHECK(restored.hold);
+  CHECK(restored.noaid);
+  CHECK(restored.nocross);
+  CHECK(restored.share);
+  CHECK(restored.reveal == UnitFlags::Reveal::Faction);
+  CHECK(restored.spoils == UnitFlags::Spoils::Swim);
+  CHECK(restored.consume == UnitFlags::Consume::Unit);
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer rejects invalid typed unit flags", "[DataSerializer][UnitFlags]")
+{
+  const std::wstring json = LR"({"units":[{"number":99,"flags":{
+    "avoid":false,"behind":false,"guard":false,"hold":false,"noaid":false,
+    "nocross":false,"share":false,"reveal":0,"spoils":0,"consume":0},"flagsAfterOrders":{
+    "avoid":false,"behind":false,"guard":false,"hold":false,"noaid":false,
+    "nocross":false,"share":false,"reveal":99,"spoils":0,"consume":0}}]})";
+  CHECK_FALSE(load(json));
+  CHECK(DataSerializer::getLastError() == L"Invalid flagsAfterOrders for unit 99");
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer rejects missing reported unit flags", "[DataSerializer][UnitFlags]")
+{
+  const std::wstring json = LR"({"units":[{"number":99,"flagsAfterOrders":{
+    "avoid":false,"behind":false,"guard":false,"hold":false,"noaid":false,
+    "nocross":false,"share":false,"reveal":0,"spoils":0,"consume":0}}]})";
+  REQUIRE_FALSE(load(json));
+  CHECK(DataSerializer::getLastError() == L"Invalid flags for unit 99");
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer reports a unit insertion failure", "[DataSerializer][UnitFlags]")
+{
+  units.addSucceeds = false;
+  REQUIRE_FALSE(load(unitJson));
+  CHECK(DataSerializer::getLastError().find(L"Failed to load unit 99:") == 0);
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer reports an unavailable loaded unit", "[DataSerializer][UnitFlags]")
+{
+  units.found = nullptr;
+  REQUIRE_FALSE(load(unitJson));
+  CHECK(DataSerializer::getLastError() == L"Failed to find loaded unit 99");
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer restores absent-phrase flag states", "[DataSerializer][UnitFlags]")
+{
+  UnitFlags previous;
+  previous.behind = true;
+  previous.noaid = true;
+  unit.setFlagsAfterOrders(previous);
+  const std::wstring json = LR"({"units":[{"number":99,"flags":{
+    "avoid":false,"behind":true,"guard":false,"hold":false,"noaid":true,
+    "nocross":false,"share":false,"reveal":1,"spoils":7,"consume":1},"flagsAfterOrders":{
+    "avoid":false,"behind":false,"guard":false,"hold":false,"noaid":false,
+    "nocross":false,"share":false,"reveal":1,"spoils":7,"consume":1}}]})";
+
+  REQUIRE(load(json));
+  const UnitFlags& restored = unit.getFlagsAfterOrders();
+  CHECK_FALSE(restored.behind);
+  CHECK_FALSE(restored.noaid);
+  CHECK(unit.getFlags().behind);
+  CHECK(unit.getFlags().noaid);
+  CHECK(restored.reveal == UnitFlags::Reveal::NoArgument);
+  CHECK(restored.spoils == UnitFlags::Spoils::All);
+  CHECK(restored.consume == UnitFlags::Consume::NoArgument);
 }
 
 TEST_CASE_METHOD(SerializerFixture, "DataSerializer preserves repeat markers in saved orders", "[DataSerializer]")
@@ -1256,8 +1365,8 @@ TEST_CASE_METHOD(SerializerFixture, "DataSerializer loads unit ownership, capaci
   CHECK(units.added.at(0).faction == 13);
   CHECK(units.added.at(0).structure == 17);
   CHECK(units.added.at(0).walk == 82);
-  CHECK(units.added.at(0).flags == Strings { L"guarding", L"revealing" });
-  CHECK(unit.guard);
+  CHECK(units.added.at(0).reportedFlags.behind);
+  CHECK(unit.getFlagsAfterOrders().guard);
 }
 
 TEST_CASE_METHOD(SerializerFixture, "DataSerializer restores a unit combat magic skill", "[DataSerializer]")
@@ -1302,7 +1411,11 @@ TEST_CASE_METHOD(SerializerFixture, "Loaded FORM orders replace conflicting lega
   services.rebuildOrderState = true;
   const std::wstring json = LR"({
     "latestReportMonth":8,"latestReportYear":7,
-    "units":[{"number":500,"month":8,"year":7,"orders":["FORM 7","STUDY COMB","END"]}],
+    "units":[{"number":500,"month":8,"year":7,"orders":["FORM 7","STUDY COMB","END"],
+      "flags":{"avoid":false,"behind":false,"guard":false,"hold":false,"noaid":false,
+        "nocross":false,"share":false,"reveal":0,"spoils":0,"consume":0},
+      "flagsAfterOrders":{"avoid":false,"behind":false,"guard":false,"hold":false,"noaid":false,
+        "nocross":false,"share":false,"reveal":0,"spoils":0,"consume":0}}],
     "unitNews":[{"number":99,"originUnit":500}]
   })";
 
@@ -1390,7 +1503,11 @@ TEST_CASE_METHOD(SerializerFixture, "Loading FORM orders without a valid report 
   units.entries = { &unit };
   services.rebuildOrderState = true;
   const std::wstring json =
-    LR"({"units":[{"number":42,"orders":["FORM 7","WORK","END"]}]})";
+    LR"({"units":[{"number":42,"orders":["FORM 7","WORK","END"],
+      "flags":{"avoid":false,"behind":false,"guard":false,"hold":false,"noaid":false,
+        "nocross":false,"share":false,"reveal":0,"spoils":0,"consume":0},
+      "flagsAfterOrders":{"avoid":false,"behind":false,"guard":false,"hold":false,"noaid":false,
+        "nocross":false,"share":false,"reveal":0,"spoils":0,"consume":0}}]})";
 
   REQUIRE_FALSE(load(json));
   CHECK(DataSerializer::getLastError() ==

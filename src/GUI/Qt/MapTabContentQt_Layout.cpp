@@ -137,6 +137,26 @@ private:
     bool hasCustomHeights_ { false };
 };
 
+class GuardHighlightDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter* painter,
+               const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override
+    {
+        QStyleOptionViewItem guardOption(option);
+        initStyleOption(&guardOption, index);
+        if (guardOption.backgroundBrush.color() == QColor(144, 238, 144))
+        {
+            guardOption.palette.setBrush(QPalette::Highlight, guardOption.backgroundBrush);
+            guardOption.palette.setColor(QPalette::HighlightedText, guardOption.palette.color(QPalette::Text));
+        }
+        QStyledItemDelegate::paint(painter, guardOption, index);
+    }
+};
+
 class NegativeSilverDelegate final : public QStyledItemDelegate
 {
 public:
@@ -253,6 +273,8 @@ MapTabContentQt::MapTabContentQt(AppData&   appData,
 
     regionDateLabel_   = new QLabel("\u2014", regionSummary);       // em-dash placeholder
     hoverRegionLabel_  = new QLabel("Hover: -", regionSummary);
+    hoverRegionLabel_->setWordWrap(true);
+    hoverRegionLabel_->setMinimumWidth(0);
 
     regionDetailsView_ = new QPlainTextEdit(regionSummary);
     regionDetailsView_->setReadOnly(true);
@@ -325,7 +347,7 @@ MapTabContentQt::MapTabContentQt(AppData&   appData,
     const int lineHeight = (std::max)(20, fontMetrics().lineSpacing());
     const int labelHeight = (std::max)(16, fontMetrics().height());
     const MapLayoutPolicy::SidebarMetrics sidebarMetrics {
-        labelHeight, lineHeight, 8, 60, 100, 3 * lineHeight + 4, 2 * lineHeight + 8
+        labelHeight, lineHeight, 8, 60, 100, 3 * lineHeight + 4, 3 * lineHeight + 8
     };
     detailsPane->configure(
         MapLayoutPolicy::regionSidebarSizing(0, sidebarMetrics).minimumHeights,
@@ -397,6 +419,8 @@ MapTabContentQt::MapTabContentQt(AppData&   appData,
     unitsList_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     unitsList_->horizontalHeader()->setSortIndicatorShown(true);
     unitsList_->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
+    unitsList_->setItemDelegateForColumn(0, new GuardHighlightDelegate(unitsList_));
+    unitsList_->setItemDelegateForColumn(1, new GuardHighlightDelegate(unitsList_));
     unitsList_->setItemDelegateForColumn(6, new NegativeSilverDelegate(unitsList_));
     unitsList_->setColumnWidth(0, 50);
     unitsList_->setColumnWidth(1, 180);
@@ -543,6 +567,9 @@ MapTabContentQt::MapTabContentQt(AppData&   appData,
 
         connect(unitsList_, &QTableWidget::itemSelectionChanged,
             this, &MapTabContentQt::onUnitsSelectionChanged);
+        unitsList_->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(unitsList_, &QTableWidget::customContextMenuRequested,
+            this, &MapTabContentQt::onUnitsListContextMenuRequested);
         connect(unitsList_->horizontalHeader(), &QHeaderView::sectionDoubleClicked,
             this, &MapTabContentQt::onUnitsHeaderSectionDoubleClicked);
         connect(unitDetailsTabs_, &QTabWidget::currentChanged,

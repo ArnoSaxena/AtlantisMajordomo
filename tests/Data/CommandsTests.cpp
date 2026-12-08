@@ -30,7 +30,7 @@ using OrderReferences = std::vector<std::reference_wrapper<const Order>>;
 struct UnitMock : Unit
 {
   explicit UnitMock(int numberValue = 1)
-    : Unit(0, L"", 0, 0, 0, 0, 0, {}, {}, 0, 0, 0, 0, 0, {}, 0, 0),
+    : Unit(0, L"", 0, 0, 0, 0, 0, {}, 0, 0, 0, 0, 0, {}, 0, 0),
       number(numberValue)
   {
   }
@@ -44,7 +44,6 @@ struct UnitMock : Unit
   int getZCoordinate() const override { return z; }
   int getMonth() const override { return month; }
   int getYear() const override { return year; }
-  const std::vector<std::wstring>& getFlags() const override { return flags; }
   const Counts& getItems() const override { return items; }
   const Counts& getSkills() const override { return skills; }
   int getSkillDays(const std::wstring& token) const override { return skillDays.at(token); }
@@ -58,7 +57,6 @@ struct UnitMock : Unit
   int z { 1 };
   int month { 8 };
   int year { 7 };
-  std::vector<std::wstring> flags;
   Counts items {{ L"MAN", 2 }, { L"SILV", 100 }};
   Counts skills;
   Counts skillDays {{ L"QUAM", 0 }};
@@ -244,9 +242,18 @@ struct ItemRepositoryMock : EntityRepositoryMock<ItemRepository, Item>
     const auto it = byToken.find(token);
     return it == byToken.end() ? nullptr : it->second;
   }
-  int calculateManItemCount(const Counts&) const override { return manCount; }
+  int calculateManItemCount(const Counts& counts) const override
+  {
+    if (!countFromInventory)
+    {
+      return manCount;
+    }
+    const auto it = counts.find(L"MAN");
+    return it == counts.end() ? 0 : it->second;
+  }
 
   int manCount { 2 };
+  bool countFromInventory { false };
   std::map<std::wstring, const Item*> byToken;
 };
 
@@ -1066,6 +1073,142 @@ TEST_CASE_METHOD(CommandsFixture, "Commands TEACH honors the leader-only setting
   orders.add(1, L"TEACH 2");
   orders.add(2, L"STUDY COMB");
   CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).at(L"COMB") == 30);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TEACH targets a new student sharing the teacher's number", "[Commands]")
+{
+  useNew();
+  unit.skills = {{ L"COMB", 90 }};
+  orders.add(1, L"TEACH NEW 1");
+  orders.add(1, L"STUDY COMB", true);
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnitNew(data, newUnit).at(L"COMB") == 60);
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, unit).at(L"COMB") == 90);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands a new unit can teach an existing student", "[Commands]")
+{
+  useNew();
+  useOther();
+  newUnit.skills = {{ L"COMB", 90 }};
+  orders.add(1, L"TEACH 2", true);
+  orders.add(2, L"STUDY COMB");
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).at(L"COMB") == 60);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands a new unit can teach another new unit", "[Commands]")
+{
+  useNew();
+  UnitNewMock student { 2 };
+  newUnits.entries.push_back(&student);
+  newUnit.skills = {{ L"COMB", 90 }};
+  orders.add(1, L"TEACH NEW 2", true);
+  orders.add(2, L"STUDY COMB", true);
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnitNew(data, student).at(L"COMB") == 60);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TEACH ignores new-unit orders from another region", "[Commands]")
+{
+  useNew();
+  unit.skills = {{ L"COMB", 90 }};
+  orders.add(1, L"TEACH NEW 1");
+  orders.add(1, L"STUDY UNKNOWN", true).x = 2;
+  orders.add(1, L"STUDY COMB", true);
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnitNew(data, newUnit).at(L"COMB") == 60);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TEACH does not reach a student in an adjacent region", "[Commands]")
+{
+  useOther();
+  unit.skills = {{ L"COMB", 90 }};
+  other.x = 1;
+  other.y = 1;
+  orders.add(1, L"TEACH 2");
+  orders.add(2, L"STUDY COMB");
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).at(L"COMB") == 30);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TEACH does not advance a student who cannot pay for study", "[Commands]")
+{
+  useOther();
+  unit.skills = {{ L"COMB", 90 }};
+  other.items[L"SILV"] = 5;
+  orders.add(1, L"TEACH 2");
+  orders.add(2, L"STUDY COMB");
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).empty());
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TEACH matches existing skill tokens case-insensitively", "[Commands]")
+{
+  useOther();
+  unit.skills = {{ L"comb", 90 }};
+  other.skills = {{ L"comb", 30 }};
+  orders.add(1, L"TEACH 2");
+  orders.add(2, L"STUDY COMB");
+
+  const Counts expected {{ L"comb", 90 }};
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other) == expected);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TEACH divides capacity across existing and new students", "[Commands]")
+{
+  useOther();
+  useNew();
+  items.countFromInventory = true;
+  unit.items[L"MAN"] = 1;
+  other.items[L"MAN"] = 6;
+  newUnit.items[L"MAN"] = 6;
+  unit.skills = {{ L"COMB", 90 }};
+  orders.add(1, L"TEACH 2 NEW 1");
+  orders.add(2, L"STUDY COMB");
+  orders.add(1, L"STUDY COMB", true);
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).at(L"COMB") == 55);
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnitNew(data, newUnit).at(L"COMB") == 55);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TEACH counts a repeated student only once for capacity", "[Commands]")
+{
+  useOther();
+  items.countFromInventory = true;
+  unit.items[L"MAN"] = 1;
+  other.items[L"MAN"] = 20;
+  other.items[L"SILV"] = 200;
+  unit.skills = {{ L"COMB", 90 }};
+  orders.add(1, L"TEACH 2 2");
+  orders.add(2, L"STUDY COMB");
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).at(L"COMB") == 45);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands taught STUDY respects the student's skill limit", "[Commands]")
+{
+  useOther();
+  man.skillLimits = {{ L"COMB", 1 }};
+  unit.skills = {{ L"COMB", 90 }};
+  orders.add(1, L"TEACH 2");
+  orders.add(2, L"STUDY COMB");
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).at(L"COMB") == 30);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands STUDY receives bonuses from multiple teachers", "[Commands]")
+{
+  useOther();
+  UnitMock secondTeacher { 3 };
+  units.entries.push_back(&secondTeacher);
+  unit.skills = {{ L"COMB", 90 }};
+  secondTeacher.skills = {{ L"COMB", 90 }};
+  orders.add(1, L"TEACH 2");
+  orders.add(3, L"TEACH 2");
+  orders.add(2, L"STUDY COMB");
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).at(L"COMB") == 90);
 }
 
 TEST_CASE_METHOD(CommandsFixture, "Commands TAX transfers up to fifty silver per man from the regional pool", "[Commands]")

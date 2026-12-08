@@ -47,6 +47,7 @@
 #include "Function/StringUtils.hpp"
 #include "Function/UnitCapacityUtils.hpp"
 #include "Function/UnitsListSortUtils.hpp"
+#include "GUI/Common/UnitFlagDisplayPolicy.hpp"
 
 #include <QLabel>
 #include <QListWidget>
@@ -72,6 +73,29 @@
 namespace
 {
 constexpr int kUnitNumberRole = Qt::UserRole;
+
+void updateUnitFlagsLabel(QLabel* label, const UnitFlags& reportedFlags, const UnitFlags& afterOrderFlags)
+{
+    QString displayText = QStringLiteral("Flags: ");
+    const auto entries = StringUtils::getUnitFlagDisplayEntries(afterOrderFlags, reportedFlags);
+    for (std::size_t index = 0; index < entries.size(); ++index)
+    {
+        if (index > 0)
+        {
+            displayText += QStringLiteral(", ");
+        }
+        const auto rgb = UnitFlagDisplayPolicy::color(entries[index].changed, entries[index].removed);
+        const QString color = QColor(rgb[0], rgb[1], rgb[2]).name();
+        QString text = QString::fromStdWString(entries[index].text).toHtmlEscaped();
+        if (entries[index].removed)
+        {
+            text = QStringLiteral("<s>%1</s>").arg(text);
+        }
+        displayText += QStringLiteral("<span style=\"color:%1\">%2</span>").arg(color, text);
+    }
+    label->setTextFormat(Qt::RichText);
+    label->setText(displayText);
+}
 
 struct UnitsTableRowSnapshot
 {
@@ -235,26 +259,45 @@ void applyUnitsListFactionTextColors(QTableWidget* unitsList,
 }
 
 void applyUnitsListRowBackgroundColors(QTableWidget* unitsList,
-                                       const AppConfig* appConfig)
+                                       const AppConfig* appConfig,
+                                       const AppData* appData,
+                                       int selectedRegionX,
+                                       int selectedRegionY,
+                                       int selectedZ)
 {
-    if (!unitsList || !appConfig)
+    if (!unitsList)
     {
         return;
     }
 
-    const std::array<int, 3> rgb = appConfig->getAlternateUnitRowBackgroundColor();
-    const QBrush alternateBrush(QColor(
-        std::clamp(rgb[0], 0, 255),
-        std::clamp(rgb[1], 0, 255),
-        std::clamp(rgb[2], 0, 255)));
+    QBrush alternateBrush;
+    if (appConfig)
+    {
+        const std::array<int, 3> rgb = appConfig->getAlternateUnitRowBackgroundColor();
+        alternateBrush = QBrush(QColor(
+            std::clamp(rgb[0], 0, 255),
+            std::clamp(rgb[1], 0, 255),
+            std::clamp(rgb[2], 0, 255)));
+    }
+    const QBrush guardBrush(QColor(144, 238, 144));
     for (int row = 0; row < unitsList->rowCount(); ++row)
     {
+        const QTableWidgetItem* numberItem = unitsList->item(row, 0);
+        const int unitNumber = numberItem ? numberItem->data(kUnitNumberRole).toInt() : 0;
+        const Unit* unit = appData && unitNumber > 0
+            ? appData->unitRepository().findByNumber(unitNumber) : nullptr;
+        const UnitNew* unitNew = appData && unitNumber < 0
+            ? appData->unitNewRepository().findByNumberAndCoordinates(
+                -unitNumber, selectedRegionX, selectedRegionY, selectedZ) : nullptr;
+        const bool guarding = unit ? unit->getFlagsAfterOrders().guard
+                                   : unitNew && unitNew->getFlagsAfterOrders().guard;
         for (int column = 0; column < unitsList->columnCount(); ++column)
         {
             QTableWidgetItem* item = unitsList->item(row, column);
             if (item)
             {
-                item->setBackground((row % 2) != 0 ? alternateBrush : QBrush());
+                item->setBackground(guarding && column < 2
+                    ? guardBrush : (row % 2) != 0 ? alternateBrush : QBrush());
             }
         }
     }
@@ -522,7 +565,7 @@ void MapTabContentQt::populateUnitsForSelectedRegion()
         const int silverAfter = silverAfterIt != afterCommandCounts.end() ? silverAfterIt->second : 0;
         const std::wstring silverText = std::to_wstring(silverCurrent) + L" (" + std::to_wstring(silverAfter) + L")";
 
-        const std::wstring flagsText = StringUtils::joinLines(unit.getFlags(), L", ");
+        const std::wstring flagsText = StringUtils::formatUnitFlags(unit.getFlagsAfterOrders());
         const std::wstring skillsText = SkillFormattingUtils::formatSkills(unit.getSkills());
         const std::wstring monthLongOrderText = OrderParsingUtils::findMonthLongOrderText(
             OrderParsingUtils::filterOrdersIgnoringFormBlocks(unit.getOrders()));
@@ -635,7 +678,7 @@ void MapTabContentQt::populateUnitsForSelectedRegion()
             const int newSilverAfter = newSilverAfterIt != newAfterCommandCounts.end() ? newSilverAfterIt->second : 0;
             const std::wstring newSilverText = std::to_wstring(newSilverCurrent) + L" (" + std::to_wstring(newSilverAfter) + L")";
 
-            const std::wstring newFlagsText = StringUtils::joinLines(unitNew.getFlags(), L", ");
+            const std::wstring newFlagsText = StringUtils::formatUnitFlags(unitNew.getFlagsAfterOrders());
             const std::wstring newSkillsText = SkillFormattingUtils::formatSkills(unitNew.getSkills());
             const std::wstring newMonthLongOrderText = OrderParsingUtils::findMonthLongOrderText(
                 OrderParsingUtils::extractFormNewUnitBlock(unit.getOrders(), unitNew.getUnitNumber()));
@@ -749,7 +792,8 @@ void MapTabContentQt::populateUnitsForSelectedRegion()
         selectedRegionX_,
         selectedRegionY_,
         selectedZ_);
-    applyUnitsListRowBackgroundColors(unitsList_, appConfig_);
+    applyUnitsListRowBackgroundColors(
+        unitsList_, appConfig_, appData_, selectedRegionX_, selectedRegionY_, selectedZ_);
 
     updateSelectedUnitFromList();
 }
@@ -843,7 +887,8 @@ void MapTabContentQt::sortUnitsListByColumn(int columnIndex, bool ascending)
         selectedRegionX_,
         selectedRegionY_,
         selectedZ_);
-    applyUnitsListRowBackgroundColors(unitsList_, appConfig_);
+    applyUnitsListRowBackgroundColors(
+        unitsList_, appConfig_, appData_, selectedRegionX_, selectedRegionY_, selectedZ_);
 }
 
 void MapTabContentQt::updateUnitsListSortHeaderMarkers()
@@ -1570,7 +1615,7 @@ void MapTabContentQt::updateSelectedUnitDetailsByNumber(int unitNumber)
             .arg(unitNew->getXCoordinate())
             .arg(unitNew->getYCoordinate())
             .arg(unitNew->getZCoordinate()));
-        unitFlagsLabel_->setText(toQString(L"Flags: " + StringUtils::joinLines(unitNew->getFlags(), L", ")));
+        updateUnitFlagsLabel(unitFlagsLabel_, unitNew->getFlags(), unitNew->getFlagsAfterOrders());
 
         if (!unitNew->getWarnings().empty())
         {
@@ -1589,13 +1634,13 @@ void MapTabContentQt::updateSelectedUnitDetailsByNumber(int unitNumber)
         updateUnitDetailsTabCaptions(errorCount, warningCount, eventCount);
         updateUnitWeightAndCapacities(unitNew);
 
+        const Unit* originUnit = appData_->unitRepository().findByNumber(unitNew->getOriginUnit());
+        updateUnitMovePath(originUnit ? originUnit->getOrders() : std::vector<std::wstring> {},
+                           unitNew->getUnitNumber(), unitNew->getXCoordinate(),
+                           unitNew->getYCoordinate(), unitNew->getZCoordinate());
         if (ordersEditor_)
         {
             ordersEditor_->clear();
-        }
-        if (mapCanvas_)
-        {
-            mapCanvas_->clearMovePathOverlay();
         }
         setOrdersEditingEnabled(false);
         return;
@@ -1614,7 +1659,7 @@ void MapTabContentQt::updateSelectedUnitDetailsByNumber(int unitNumber)
         .arg(unit->getXCoordinate())
         .arg(unit->getYCoordinate())
         .arg(unit->getZCoordinate()));
-    unitFlagsLabel_->setText(toQString(L"Flags: " + StringUtils::joinLines(unit->getFlags(), L", ")));
+    updateUnitFlagsLabel(unitFlagsLabel_, unit->getFlags(), unit->getFlagsAfterOrders());
 
     if (!unit->getWarnings().empty())
     {
@@ -1638,139 +1683,51 @@ void MapTabContentQt::updateSelectedUnitDetailsByNumber(int unitNumber)
         ordersEditor_->setPlainText(toQString(StringUtils::joinLines(unit->getOrders()) + L"\r\n"));
     }
 
-    std::vector<std::pair<int, int>> movePathCoordinates;
-    bool movePathIsSail = false;
-    bool movePathHasNegativeCapacity = false;
-    bool movePathSailRouteInvalid = false;
-
-    const auto& orders = unit->getOrders();
-    for (const auto& order : orders)
-    {
-        const std::wstring trimmedOrder = StringUtils::trimWhitespace(order);
-        const std::wstring lowerOrder = StringUtils::toLower(trimmedOrder);
-
-        const std::size_t movePos = lowerOrder.find(L"move");
-        const std::size_t advancePos = lowerOrder.find(L"advance");
-        const std::size_t sailPos = lowerOrder.find(L"sail");
-        if ((movePos != std::wstring::npos && movePos <= 2) ||
-            (advancePos != std::wstring::npos && advancePos <= 2) ||
-            (sailPos != std::wstring::npos && sailPos <= 2))
-        {
-            std::vector<std::wstring> directions;
-            std::wstringstream stream(trimmedOrder);
-            std::wstring token;
-            bool foundMoveLikeCommand = false;
-            bool isSailCommand = false;
-            bool inStructure = (unit->getStructureId() > 0);
-
-            while (stream >> token)
-            {
-                const std::wstring lowerToken = StringUtils::toLower(token);
-                if (lowerToken == L"move" || lowerToken == L"advance" || lowerToken == L"sail" ||
-                    (!lowerToken.empty() && lowerToken[0] == L'@' &&
-                     (lowerToken.find(L"move") != std::wstring::npos ||
-                      lowerToken.find(L"advance") != std::wstring::npos ||
-                      lowerToken.find(L"sail") != std::wstring::npos)))
-                {
-                    foundMoveLikeCommand = true;
-                    isSailCommand = (lowerToken.find(L"sail") != std::wstring::npos);
-                }
-                else if (foundMoveLikeCommand)
-                {
-                    const bool isNumericToken = !token.empty() &&
-                        std::all_of(token.begin(), token.end(),
-                            [](wchar_t ch) { return iswdigit(ch) != 0; });
-                    if (isNumericToken)
-                    {
-                        inStructure = true;
-                        continue;
-                    }
-
-                    if (lowerToken == L"in")
-                    {
-                        if (!inStructure)
-                        {
-                            continue;
-                        }
-                        continue;
-                    }
-
-                    const std::wstring normalized = MapUtils::normalizeHexDirection(lowerToken);
-                    if (!normalized.empty())
-                    {
-                        directions.push_back(normalized);
-                        inStructure = false;
-                    }
-                }
-            }
-
-            if (!directions.empty())
-            {
-                if (isSailCommand)
-                {
-                    if (!hasShipOwnerSkillValues_)
-                    {
-                        break;
-                    }
-
-                    movePathCoordinates = MapUtils::calculateMovePathCoordinates(
-                        unit->getXCoordinate(),
-                        unit->getYCoordinate(),
-                        directions);
-                    movePathIsSail = true;
-
-                    bool routeInvalid = false;
-                    if (!shipIsFlying_)
-                    {
-                        const RegionRepository& regionRepository = appData_->regionRepository();
-                        const int unitZ = unit->getZCoordinate();
-                        for (std::size_t si = 0; si + 1 < movePathCoordinates.size(); ++si)
-                        {
-                            const int sx = movePathCoordinates[si].first;
-                            const int sy = movePathCoordinates[si].second;
-                            const int ex = movePathCoordinates[si + 1].first;
-                            const int ey = movePathCoordinates[si + 1].second;
-                            const Region* startRegion = regionRepository.findByCoordinates(sx, sy, unitZ);
-                            const Region* endRegion = regionRepository.findByCoordinates(ex, ey, unitZ);
-                            const bool startOcean = startRegion && startRegion->isOcean();
-                            const bool endOcean = endRegion && endRegion->isOcean();
-                            if (!startOcean && !endOcean)
-                            {
-                                routeInvalid = true;
-                                break;
-                            }
-                        }
-                    }
-                    movePathSailRouteInvalid = routeInvalid;
-
-                    const bool shipSkillInsufficient =
-                        hasShipOwnerSkillValues_ && shipOwnerSailingDisplay_ < shipSkillNeedDisplay_;
-                    movePathHasNegativeCapacity = routeInvalid || (shipFreeCapacityDisplay_ < 0) || shipSkillInsufficient;
-                }
-                else
-                {
-                    movePathCoordinates = MapUtils::calculateMovePathCoordinates(
-                        unit->getXCoordinate(),
-                        unit->getYCoordinate(),
-                        directions);
-                    movePathIsSail = false;
-                    movePathHasNegativeCapacity = (capacityWalkDisplay_ < 0);
-                }
-            }
-
-            break;
-        }
-    }
-
-    if (mapCanvas_)
-    {
-        mapCanvas_->setMovePathOverlay(movePathCoordinates,
-                                       movePathIsSail,
-                                       movePathHasNegativeCapacity,
-                                       movePathSailRouteInvalid);
-    }
+    updateUnitMovePath(unit->getOrders(), 0, unit->getXCoordinate(),
+                       unit->getYCoordinate(), unit->getZCoordinate());
 
     setOrdersEditingEnabled(canEditOrdersForUnit(unit));
+}
+
+void MapTabContentQt::updateUnitMovePath(const std::vector<std::wstring>& originOrders,
+                                         int newUnitNumber, int x, int y, int z)
+{
+    if (!mapCanvas_)
+    {
+        return;
+    }
+
+    const auto path = MapUtils::calculateUnitMovePath(originOrders, newUnitNumber, x, y);
+    if (path.coordinates.empty() || (path.isSail && !hasShipOwnerSkillValues_))
+    {
+        mapCanvas_->clearMovePathOverlay();
+        return;
+    }
+
+    bool routeInvalid = false;
+    bool negativeCapacity = capacityWalkDisplay_ < 0;
+    if (path.isSail)
+    {
+        if (!shipIsFlying_)
+        {
+            const RegionRepository& regionRepository = appData_->regionRepository();
+            for (std::size_t index = 0; index + 1 < path.coordinates.size(); ++index)
+            {
+                const auto& start = path.coordinates[index];
+                const auto& end = path.coordinates[index + 1];
+                const Region* startRegion = regionRepository.findByCoordinates(mapCanvas_->normalizeMapX(start.first), start.second, z);
+                const Region* endRegion = regionRepository.findByCoordinates(mapCanvas_->normalizeMapX(end.first), end.second, z);
+                if (!(startRegion && startRegion->isOcean()) && !(endRegion && endRegion->isOcean()))
+                {
+                    routeInvalid = true;
+                    break;
+                }
+            }
+        }
+        const bool shipSkillInsufficient = shipOwnerSailingDisplay_ < shipSkillNeedDisplay_;
+        negativeCapacity = routeInvalid || shipFreeCapacityDisplay_ < 0 || shipSkillInsufficient;
+    }
+    mapCanvas_->setMovePathOverlay(path.coordinates, path.isSail, negativeCapacity, routeInvalid);
 }
 
 void MapTabContentQt::clearSelectedUnitDetails()

@@ -28,10 +28,14 @@
 
 #include "Data/StructInfo.hpp"
 #include "Data/Structure.hpp"
+#include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <limits>
+#include <regex>
 
 namespace MapUtils
 {
@@ -254,21 +258,162 @@ std::vector<std::pair<int, int>> calculateMovePathCoordinates(int startX, int st
   return path;
 }
 
+UnitMovePath calculateUnitMovePath(const std::vector<std::wstring>& originOrders,
+                                   int newUnitNumber,
+                                   int startX,
+                                   int startY)
+{
+  const auto orders = newUnitNumber > 0
+    ? OrderParsingUtils::extractFormNewUnitBlock(originOrders, newUnitNumber)
+    : OrderParsingUtils::filterOrdersIgnoringFormBlocks(originOrders);
+
+  for (const auto& order : orders)
+  {
+    std::wstring keyword;
+    if (!OrderParsingUtils::tryExtractOrderKeywordUpper(order, keyword) ||
+        (keyword != L"MOVE" && keyword != L"ADVANCE" && keyword != L"SAIL"))
+    {
+      continue;
+    }
+
+    std::vector<std::wstring> tokens;
+    std::vector<bool> quoted;
+    if (!OrderParsingUtils::tokenizeOrderLine(order, tokens, quoted))
+    {
+      break;
+    }
+    const std::size_t commandIndex = tokens.front() == L"@" ? 1 : 0;
+    std::vector<std::wstring> directions;
+    for (std::size_t index = commandIndex + 1; index < tokens.size(); ++index)
+    {
+      const auto direction = normalizeHexDirection(tokens[index]);
+      if (!direction.empty())
+      {
+        directions.push_back(direction);
+      }
+    }
+    if (!directions.empty())
+    {
+      return { calculateMovePathCoordinates(startX, startY, directions), keyword == L"SAIL" };
+    }
+    break;
+  }
+  return {};
+}
+
 int wrapMapXCoordinate(int xCoordinate, int minX, int maxX)
 {
-  const int width = maxX - minX + 1;
+  const long long width = static_cast<long long>(maxX) - minX + 1;
   if (width <= 0)
   {
     return xCoordinate;
   }
 
-  int wrappedOffset = (xCoordinate - minX) % width;
+  long long wrappedOffset = (static_cast<long long>(xCoordinate) - minX) % width;
   if (wrappedOffset < 0)
   {
     wrappedOffset += width;
   }
 
-  return minX + wrappedOffset;
+  return static_cast<int>(minX + wrappedOffset);
+}
+
+std::optional<HorizontalWrap> findHorizontalWrap(int regionX, int regionY,
+                                                  const std::wstring& regionReport)
+{
+  const auto exitsPosition = StringUtils::toLower(regionReport).find(L"exits:");
+  if (exitsPosition == std::wstring::npos)
+  {
+    return std::nullopt;
+  }
+  const std::wstring exits = regionReport.substr(exitsPosition + 6);
+  static const std::wregex exitPattern(
+    LR"((?:^|\n)[ \t]*(Northwest|Northeast|Southwest|Southeast)[ \t]*:[ \t]*\w+[ \t\r\n]+\([ \t]*(-?\d+)[ \t]*,[ \t]*(-?\d+))",
+    std::regex_constants::icase);
+
+  for (std::wsregex_iterator it(exits.begin(), exits.end(), exitPattern), end; it != end; ++it)
+  {
+    int destinationX = 0;
+    int destinationY = 0;
+    if (!OrderParsingUtils::tryParseIntStrict((*it)[2].str(), destinationX) ||
+        !OrderParsingUtils::tryParseIntStrict((*it)[3].str(), destinationY))
+    {
+      continue;
+    }
+    const std::wstring direction = normalizeHexDirection((*it)[1].str());
+    const int dx = (direction == L"NE" || direction == L"SE") ? 1 : -1;
+    const int dy = (direction == L"NE" || direction == L"NW") ? -1 : 1;
+    const long long expectedX = static_cast<long long>(regionX) + dx;
+    const long long width = std::abs(static_cast<long long>(destinationX) - expectedX);
+    if (static_cast<long long>(destinationY) != static_cast<long long>(regionY) + dy ||
+        width < 2 || width > std::numeric_limits<int>::max() || width % 2 != 0 ||
+        (dx < 0 && destinationX <= regionX) || (dx > 0 && destinationX >= regionX))
+    {
+      continue;
+    }
+    const long long minX = (std::min)(regionX, destinationX);
+    const long long maxX = minX + width - 1;
+    if (maxX <= std::numeric_limits<int>::max())
+    {
+      return HorizontalWrap { static_cast<int>(minX), static_cast<int>(maxX) };
+    }
+  }
+  return std::nullopt;
+}
+
+std::vector<int> wrappedVisualColumns(int regionX, int mapMinX, int mapMaxX,
+                                      int leftPadding, int rightPadding,
+                                      const std::optional<HorizontalWrap>& wrap)
+{
+  std::vector<int> columns;
+  if (!wrap || wrap->minX > wrap->maxX)
+  {
+    return columns;
+  }
+  const long long width = static_cast<long long>(wrap->maxX) - wrap->minX + 1;
+  const long long left = (std::max)(static_cast<long long>(mapMinX) - leftPadding,
+                                    static_cast<long long>(std::numeric_limits<int>::min()));
+  const long long right = (std::min)(static_cast<long long>(mapMaxX) + rightPadding,
+                                     static_cast<long long>(std::numeric_limits<int>::max()));
+  for (long long x = static_cast<long long>(regionX) - width; x >= left; x -= width)
+  {
+    if (x < mapMinX) columns.push_back(static_cast<int>(x));
+  }
+  for (long long x = static_cast<long long>(regionX) + width; x <= right; x += width)
+  {
+    if (x > mapMaxX) columns.push_back(static_cast<int>(x));
+  }
+  return columns;
+}
+
+std::vector<std::pair<std::size_t, std::size_t>> findMovePathVisualSegments(
+  const std::vector<MapVisualCoordinate>& visuals,
+  const std::pair<int, int>& start,
+  const std::pair<int, int>& end,
+  const std::optional<HorizontalWrap>& wrap)
+{
+  const int startX = wrap ? wrapMapXCoordinate(start.first, wrap->minX, wrap->maxX) : start.first;
+  const int endX = wrap ? wrapMapXCoordinate(end.first, wrap->minX, wrap->maxX) : end.first;
+  const long long deltaX = static_cast<long long>(end.first) - start.first;
+  std::vector<std::pair<std::size_t, std::size_t>> segments;
+  for (std::size_t startIndex = 0; startIndex < visuals.size(); ++startIndex)
+  {
+    const auto& startVisual = visuals[startIndex];
+    if (startVisual.regionX != startX || startVisual.regionY != start.second)
+    {
+      continue;
+    }
+    for (std::size_t endIndex = 0; endIndex < visuals.size(); ++endIndex)
+    {
+      const auto& endVisual = visuals[endIndex];
+      if (endVisual.regionX == endX && endVisual.regionY == end.second &&
+          static_cast<long long>(endVisual.displayX) == startVisual.displayX + deltaX)
+      {
+        segments.emplace_back(startIndex, endIndex);
+      }
+    }
+  }
+  return segments;
 }
 
 std::wstring extractRoadDirectionFromStructure(const Structure& structure)

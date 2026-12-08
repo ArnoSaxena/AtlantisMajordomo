@@ -29,6 +29,8 @@
 #include <QString>
 #include <QWidget>
 
+#include "Function/MapUtils.hpp"
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,6 +56,7 @@ public:
         const Region* region { nullptr };
         QPoint center;
         QPolygon polygon;
+        int displayX { 0 };
     };
 
     explicit MapCanvasWidget(AppData& appData, AppConfig& appConfig, QWidget* parent = nullptr);
@@ -67,6 +70,7 @@ public:
                             bool hasNegativeCapacity,
                             bool sailRouteInvalid);
     void clearMovePathOverlay();
+    int normalizeMapX(int x) const;
 
     const std::vector<int>& availableZLevels() const { return availableZLevels_; }
     int selectedZ() const { return selectedZ_; }
@@ -137,6 +141,7 @@ private:
     int mapMaxY_ { 0 };
     int mapLeftPaddingColumns_ { 0 };
     int mapRightPaddingColumns_ { 0 };
+    std::optional<MapUtils::HorizontalWrap> horizontalWrap_;
 
     int contentWidth_ { 0 };
     int contentHeight_ { 0 };

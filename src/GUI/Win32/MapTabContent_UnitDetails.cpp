@@ -37,6 +37,7 @@
 #include "Data/Skill.hpp"
 #include "Data/StructInfo.hpp"
 #include "Data/Structure.hpp"
+#include "GUI/Common/UnitFlagDisplayPolicy.hpp"
 #include "GUI/Win32/ControlIds.hpp"
 #include "GUI/Win32/OrdersEditorUtils.hpp"
 #include "Function/AppDataUtils.hpp"
@@ -71,6 +72,7 @@ void MapTabContent::populateUnitsForSelectedRegion()
   }
 
   const int previousSelectedUnitNumber = selectedUnitNumber_;
+  const bool previousSelectedUnitIsNew = selectedUnitIsNew_;
   ListView_DeleteAllItems(unitsList_);
 
   if (!appData_ || !hasSelectedRegion_)
@@ -202,7 +204,7 @@ void MapTabContent::populateUnitsForSelectedRegion()
     const int silverAfter = silverAfterIt != afterCommandCounts.end() ? silverAfterIt->second : 0;
     const std::wstring silverText = std::to_wstring(silverCurrent) + L" (" + std::to_wstring(silverAfter) + L")";
 
-    std::wstring flags = StringUtils::joinLines(unit.getFlags(), L", ");
+    std::wstring flags = StringUtils::formatUnitFlags(unit.getFlagsAfterOrders());
     std::wstring skills = SkillFormattingUtils::formatSkills(unit.getSkills());
     const std::wstring monthLongOrder = OrderParsingUtils::findMonthLongOrderText(
       OrderParsingUtils::filterOrdersIgnoringFormBlocks(unit.getOrders()));
@@ -240,7 +242,8 @@ void MapTabContent::populateUnitsForSelectedRegion()
     ListView_SetItemText(unitsList_, row, 11, const_cast<LPWSTR>(battleIndicator.c_str()));
     ListView_SetItemText(unitsList_, row, 12, const_cast<LPWSTR>(damagedIndicator.c_str()));
 
-    if (previousSelectedUnitNumber != 0 && unit.getUnitNumber() == previousSelectedUnitNumber)
+    if (!previousSelectedUnitIsNew && previousSelectedUnitNumber != 0 &&
+        unit.getUnitNumber() == previousSelectedUnitNumber)
     {
       ListView_SetItemState(unitsList_, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
       ListView_EnsureVisible(unitsList_, row, FALSE);
@@ -348,7 +351,7 @@ void MapTabContent::populateUnitsForSelectedRegion()
       const int newSilverAfter = newSilverAfterIt != newAfterCommandCounts.end() ? newSilverAfterIt->second : 0;
       const std::wstring newSilverText = std::to_wstring(newSilverCurrent) + L" (" + std::to_wstring(newSilverAfter) + L")";
 
-      std::wstring newFlags = StringUtils::joinLines(unitNew.getFlags(), L", ");
+      std::wstring newFlags = StringUtils::formatUnitFlags(unitNew.getFlagsAfterOrders());
       std::wstring newSkills = SkillFormattingUtils::formatSkills(unitNew.getSkills());
       const Unit* originUnit = appData_->unitRepository().findByNumber(unitNew.getOriginUnit());
       const std::wstring newMonthLongOrder = originUnit
@@ -363,7 +366,8 @@ void MapTabContent::populateUnitsForSelectedRegion()
       ListView_SetItemText(unitsList_, row, 9, const_cast<LPWSTR>(newMonthLongOrder.c_str()));
       ListView_SetItemText(unitsList_, row, 10, const_cast<LPWSTR>(newWarningIndicator.c_str()));
 
-      if (previousSelectedUnitNumber != 0 && unitNew.getUnitNumber() == previousSelectedUnitNumber)
+      if (previousSelectedUnitIsNew && previousSelectedUnitNumber != 0 &&
+          unitNew.getUnitNumber() == previousSelectedUnitNumber)
       {
         ListView_SetItemState(unitsList_, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
         ListView_EnsureVisible(unitsList_, row, FALSE);
@@ -452,6 +456,7 @@ void MapTabContent::populateUnitsForSelectedRegion()
   }
 
   updateSelectedUnitFromList();
+  InvalidateRect(unitsList_, nullptr, TRUE);
 }
 
 void MapTabContent::clearUnitsList()
@@ -1215,8 +1220,7 @@ void MapTabContent::updateSelectedUnitDetailsByNumber(int unitNumber)
       L"] (origin unit: " + std::to_wstring(unitNew->getOriginUnit()) + L")";
     SetWindowTextW(selectedUnitLabel_, title.c_str());
 
-    std::wstring details = L"Flags: " + StringUtils::joinLines(unitNew->getFlags(), L", ");
-    SetWindowTextW(unitFlagsLabel_, details.c_str());
+    updateUnitFlagsLabel(unitNew->getFlags(), unitNew->getFlagsAfterOrders());
     if (unitWarningLabel_)
     {
       if (!unitNew->getWarnings().empty())
@@ -1237,9 +1241,12 @@ void MapTabContent::updateSelectedUnitDetailsByNumber(int unitNumber)
     updateUnitDetailsTabCaptions(errorCount, warningCount, eventCount);
     updateUnitWeightAndCapacities(unitNew);
 
+    const Unit* originUnit = appData_->unitRepository().findByNumber(unitNew->getOriginUnit());
+    updateUnitMovePath(originUnit ? originUnit->getOrders() : std::vector<std::wstring> {},
+                       unitNew->getUnitNumber(), unitNew->getXCoordinate(),
+                       unitNew->getYCoordinate(), unitNew->getZCoordinate());
     if (ordersEditor_)
     {
-      const Unit* originUnit = appData_->unitRepository().findByNumber(unitNew->getOriginUnit());
       if (originUnit)
       {
         const std::vector<std::wstring> formBlock = OrderParsingUtils::extractFormNewUnitBlock(originUnit->getOrders(), unitNew->getUnitNumber());
@@ -1277,8 +1284,7 @@ void MapTabContent::updateSelectedUnitDetailsByNumber(int unitNumber)
   std::wstring title = unit->getUnitNameAfterOrders() + L" [" + std::to_wstring(unit->getUnitNumber()) + L"]";
   SetWindowTextW(selectedUnitLabel_, title.c_str());
 
-  std::wstring details = L"Flags: " + StringUtils::joinLines(unit->getFlags(), L", ");
-  SetWindowTextW(unitFlagsLabel_, details.c_str());
+  updateUnitFlagsLabel(unit->getFlags(), unit->getFlagsAfterOrders());
   if (unitWarningLabel_)
   {
     if (!unit->getWarnings().empty())
@@ -1298,142 +1304,8 @@ void MapTabContent::updateSelectedUnitDetailsByNumber(int unitNumber)
   updateUnitDetailsTabCaptions(errorCount, warningCount, eventCount);
   updateUnitWeightAndCapacities(unit);
 
-  // Parse MOVE/ADVANCE/SAIL command from orders and calculate path
-  movePathCoordinates_.clear();
-  movePathIsSail_ = false;
-  movePathHasNegativeCapacity_ = false;
-  movePathSailRouteInvalid_ = false;
-  
-  const auto& orders = unit->getOrders();
-  for (const auto& order : orders)
-  {
-    const std::wstring trimmedOrder = StringUtils::trimWhitespace(order);
-    std::wstring upperOrder = StringUtils::toLower(trimmedOrder);
-    
-    // Check if this is a MOVE, ADVANCE, or SAIL command.
-    std::size_t movePos = upperOrder.find(L"move");
-    std::size_t advancePos = upperOrder.find(L"advance");
-    std::size_t sailPos = upperOrder.find(L"sail");
-    if ((movePos != std::wstring::npos && movePos <= 2) ||
-        (advancePos != std::wstring::npos && advancePos <= 2) ||
-        (sailPos != std::wstring::npos && sailPos <= 2))
-    {
-      // Extract directions from the order
-      std::vector<std::wstring> directions;
-      std::wstringstream stream(trimmedOrder);
-      std::wstring token;
-      bool foundMoveLikeCommand = false;
-      bool isSailCommand = false;
-      // Track whether the unit is currently inside a structure during path parsing.
-      // A structure entry token (numeric ID) transitions the unit into a structure.
-      // A hex direction move transitions the unit out of any structure.
-      bool inStructure = (unit->getStructureId() > 0);
-
-      while (stream >> token)
-      {
-        const std::wstring upperToken = StringUtils::toLower(token);
-        if (upperToken == L"move" || upperToken == L"advance" || upperToken == L"sail" ||
-            (!upperToken.empty() && upperToken[0] == L'@' &&
-             (upperToken.find(L"move") != std::wstring::npos ||
-              upperToken.find(L"advance") != std::wstring::npos ||
-              upperToken.find(L"sail") != std::wstring::npos)))
-        {
-          foundMoveLikeCommand = true;
-          isSailCommand = (upperToken.find(L"sail") != std::wstring::npos);
-        }
-        else if (foundMoveLikeCommand)
-        {
-          // A numeric token is a structure entry ID: the unit enters that structure.
-          const bool isNumericToken = !token.empty() &&
-            std::all_of(token.begin(), token.end(), [](wchar_t c) { return iswdigit(c); });
-          if (isNumericToken)
-          {
-            inStructure = true;
-            continue;
-          }
-
-          // "IN" is a valid direction only when the unit is inside a structure.
-          // It has no effect on map coordinates; just consume it.
-          if (upperToken == L"in")
-          {
-            // IN is only valid inside a structure; ignore it if not in one.
-            continue;
-          }
-
-          const std::wstring normalized = MapUtils::normalizeHexDirection(upperToken);
-          if (!normalized.empty())
-          {
-            directions.push_back(normalized);
-            inStructure = false; // Moving to a new region exits any structure.
-          }
-        }
-      }
-      
-      if (!directions.empty())
-      {
-        if (isSailCommand)
-        {
-          // SAIL is valid only for the owner of a ship.
-          // Both flags are already populated by updateUnitWeightAndCapacities()
-          // via UnitCapacityUtils â€” no GUI-layer ship inspection needed here.
-          if (!hasShipOwnerSkillValues_)
-          {
-            break;
-          }
-
-          // Calculate path and evaluate sail-specific colour conditions.
-          movePathCoordinates_ = MapUtils::calculateMovePathCoordinates(
-            unit->getXCoordinate(),
-            unit->getYCoordinate(),
-            directions
-          );
-          movePathIsSail_ = true;
-
-          // Check every segment: each must involve at least one ocean region.
-          // Flying ships are exempt from this restriction.
-          bool routeInvalid = false;
-          if (!shipIsCapableOfFlying_)
-          {
-            const RegionRepository& regionRepo = appData_->regionRepository();
-            const int unitZ = unit->getZCoordinate();
-            for (std::size_t si = 0; si + 1 < movePathCoordinates_.size(); ++si)
-            {
-              const int sx = movePathCoordinates_[si].first;
-              const int sy = movePathCoordinates_[si].second;
-              const int ex = movePathCoordinates_[si + 1].first;
-              const int ey = movePathCoordinates_[si + 1].second;
-              const Region* startReg = regionRepo.findByCoordinates(sx, sy, unitZ);
-              const Region* endReg   = regionRepo.findByCoordinates(ex, ey, unitZ);
-              const bool startOcean = startReg && startReg->isOcean();
-              const bool endOcean   = endReg   && endReg->isOcean();
-              if (!startOcean && !endOcean)
-              {
-                routeInvalid = true;
-                break;
-              }
-            }
-          }
-          movePathSailRouteInvalid_ = routeInvalid;
-
-          const bool shipSkillInsufficient = hasShipOwnerSkillValues_ && shipOwnerSailingDisplay_ < shipSkillNeedDisplay_;
-          movePathHasNegativeCapacity_ = routeInvalid || (shipFreeCapacityDisplay_ < 0) || shipSkillInsufficient;
-        }
-        else
-        {
-          // Calculate path for MOVE/ADVANCE.
-          movePathCoordinates_ = MapUtils::calculateMovePathCoordinates(
-            unit->getXCoordinate(),
-            unit->getYCoordinate(),
-            directions
-          );
-          movePathIsSail_ = false;
-          // Red only when walking free capacity is negative (0 is valid).
-          movePathHasNegativeCapacity_ = (capacityWalkDisplay_ < 0);
-        }
-      }
-      break; // Only process first MOVE/ADVANCE/SAIL command
-    }
-  }
+  updateUnitMovePath(unit->getOrders(), 0, unit->getXCoordinate(),
+                     unit->getYCoordinate(), unit->getZCoordinate());
 
   const std::wstring ordersText = StringUtils::joinLines(unit->getOrders()) + L"\r\n";
   SetWindowTextW(ordersEditor_, ordersText.c_str());
@@ -1460,6 +1332,126 @@ void MapTabContent::updateSelectedUnitDetailsByNumber(int unitNumber)
   }
 }
 
+void MapTabContent::updateUnitMovePath(const std::vector<std::wstring>& originOrders,
+                                       int newUnitNumber, int x, int y, int z)
+{
+  const auto path = MapUtils::calculateUnitMovePath(originOrders, newUnitNumber, x, y);
+  movePathCoordinates_.clear();
+  movePathIsSail_ = false;
+  movePathHasNegativeCapacity_ = false;
+  movePathSailRouteInvalid_ = false;
+  if (path.coordinates.empty() || (path.isSail && !hasShipOwnerSkillValues_))
+  {
+    return;
+  }
+
+  movePathCoordinates_ = path.coordinates;
+  movePathIsSail_ = path.isSail;
+  if (!path.isSail)
+  {
+    movePathHasNegativeCapacity_ = capacityWalkDisplay_ < 0;
+    return;
+  }
+
+  if (!shipIsCapableOfFlying_)
+  {
+    const RegionRepository& regionRepo = appData_->regionRepository();
+    for (std::size_t index = 0; index + 1 < movePathCoordinates_.size(); ++index)
+    {
+      const auto& start = movePathCoordinates_[index];
+      const auto& end = movePathCoordinates_[index + 1];
+      const int startX = horizontalWrap_
+        ? MapUtils::wrapMapXCoordinate(start.first, horizontalWrap_->minX, horizontalWrap_->maxX) : start.first;
+      const int endX = horizontalWrap_
+        ? MapUtils::wrapMapXCoordinate(end.first, horizontalWrap_->minX, horizontalWrap_->maxX) : end.first;
+      const Region* startRegion = regionRepo.findByCoordinates(startX, start.second, z);
+      const Region* endRegion = regionRepo.findByCoordinates(endX, end.second, z);
+      if (!(startRegion && startRegion->isOcean()) && !(endRegion && endRegion->isOcean()))
+      {
+        movePathSailRouteInvalid_ = true;
+        break;
+      }
+    }
+  }
+  const bool shipSkillInsufficient = shipOwnerSailingDisplay_ < shipSkillNeedDisplay_;
+  movePathHasNegativeCapacity_ = movePathSailRouteInvalid_ || shipFreeCapacityDisplay_ < 0 || shipSkillInsufficient;
+}
+
+void MapTabContent::drawUnitFlagsLabel(const DRAWITEMSTRUCT& drawItem)
+{
+  HDC hdc = drawItem.hDC;
+  RECT rc = drawItem.rcItem;
+  FillRect(hdc, &rc, GetSysColorBrush(COLOR_WINDOW));
+  SetBkMode(hdc, TRANSPARENT);
+
+  const HFONT font = reinterpret_cast<HFONT>(SendMessageW(unitFlagsLabel_, WM_GETFONT, 0, 0));
+  const HGDIOBJ oldFont = font ? SelectObject(hdc, font) : nullptr;
+  TEXTMETRICW textMetrics {};
+  GetTextMetricsW(hdc, &textMetrics);
+  int x = rc.left + 2;
+  int y = rc.top + 2;
+  const int lineHeight = textMetrics.tmHeight + 1;
+  const auto drawPart = [&](const std::wstring& text, COLORREF color, bool removed,
+                            int prefixLength)
+  {
+    SIZE textSize {};
+    GetTextExtentPoint32W(hdc, text.c_str(), static_cast<int>(text.size()), &textSize);
+    if (x > rc.left + 2 && x + textSize.cx > rc.right)
+    {
+      x = rc.left + 2;
+      y += lineHeight;
+    }
+    SetTextColor(hdc, color);
+    TextOutW(hdc, x, y, text.c_str(), static_cast<int>(text.size()));
+    if (removed)
+    {
+      SIZE prefixSize {};
+      GetTextExtentPoint32W(hdc, text.c_str(), prefixLength, &prefixSize);
+      const HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(DC_PEN));
+      const COLORREF oldPenColor = SetDCPenColor(hdc, color);
+      POINT oldPosition {};
+      const int strikeY = y + textMetrics.tmAscent / 2;
+      MoveToEx(hdc, x + prefixSize.cx, strikeY, &oldPosition);
+      LineTo(hdc, x + textSize.cx, strikeY);
+      MoveToEx(hdc, oldPosition.x, oldPosition.y, nullptr);
+      SetDCPenColor(hdc, oldPenColor);
+      SelectObject(hdc, oldPen);
+    }
+    x += textSize.cx;
+  };
+
+  drawPart(L"Flags: ", RGB(0, 0, 0), false, 0);
+  for (std::size_t index = 0; index < unitFlagDisplayParts_.size(); ++index)
+  {
+    const UnitFlagDisplayPart& part = unitFlagDisplayParts_[index];
+    const auto color = UnitFlagDisplayPolicy::color(part.changed, part.removed);
+    drawPart(index == 0 ? part.text : L", " + part.text,
+             RGB(color[0], color[1], color[2]),
+             part.removed, index == 0 ? 0 : 2);
+  }
+  if (oldFont)
+  {
+    SelectObject(hdc, oldFont);
+  }
+}
+
+void MapTabContent::updateUnitFlagsLabel(const UnitFlags& reportedFlags, const UnitFlags& afterOrderFlags)
+{
+  unitFlagDisplayParts_.clear();
+  std::vector<std::wstring> flagTexts;
+  for (const StringUtils::UnitFlagDisplayEntry& entry :
+       StringUtils::getUnitFlagDisplayEntries(afterOrderFlags, reportedFlags))
+  {
+    unitFlagDisplayParts_.push_back({ entry.text, entry.changed, entry.removed });
+    flagTexts.push_back(entry.text);
+  }
+  if (unitFlagsLabel_)
+  {
+    const std::wstring flagsText = L"Flags: " + StringUtils::joinLines(flagTexts, L", ");
+    SetWindowTextW(unitFlagsLabel_, flagsText.c_str());
+    InvalidateRect(unitFlagsLabel_, nullptr, TRUE);
+  }
+}
 
 void MapTabContent::clearSelectedUnitDetails()
 {
@@ -1504,7 +1496,9 @@ void MapTabContent::clearSelectedUnitDetails()
   }
   if (unitFlagsLabel_)
   {
+    unitFlagDisplayParts_.clear();
     SetWindowTextW(unitFlagsLabel_, L"");
+    InvalidateRect(unitFlagsLabel_, nullptr, TRUE);
   }
   if (unitWarningLabel_)
   {

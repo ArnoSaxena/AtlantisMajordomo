@@ -21,6 +21,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "Function/CommandSimulationService.hpp"
+#include "Function/OrderBusinessLogic.hpp"
+#include "Function/StringUtils.hpp"
 #include "Data/AppData.hpp"
 #include "Data/Faction.hpp"
 #include "Data/FactionRepository.hpp"
@@ -57,7 +59,7 @@ struct CommandSimulationServiceFixture
   UnitRepository units;
   UnitNewRepository newUnits;
 
-  std::vector<std::wstring> emptyFlags;
+  UnitFlags emptyFlags;
   std::map<std::wstring, int> emptyItems;
   std::map<std::wstring, int> emptySkills;
 
@@ -92,7 +94,7 @@ struct CommandSimulationServiceFixture
 
   Unit* createUnit(int unitNumber, int factionNumber, int x = 10, int y = 20, int z = 1, int structureId = 0)
   {
-    units.add(unitNumber, L"Test Unit", factionNumber, structureId, x, y, z, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+    units.add(unitNumber, L"Test Unit", factionNumber, structureId, x, y, z, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
     return units.findByNumber(unitNumber);
   }
 
@@ -320,6 +322,71 @@ TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService reca
   CHECK(!name.empty());
 }
 
+TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService applies flag orders in sequence")
+{
+  Unit* unit = createUnit(101, 1);
+  REQUIRE(unit != nullptr);
+  UnitFlags reportedFlags;
+  reportedFlags.behind = true;
+  reportedFlags.guard = true;
+  reportedFlags.noaid = true;
+  unit->setFlags(reportedFlags);
+
+  addOrder(101, false, 10, 20, 1, L"AVOID 1", L"AVOID 1");
+  addOrder(101, false, 10, 20, 1, L"@GUARD 1", L"@GUARD 1");
+  addOrder(101, false, 10, 20, 1, L"BEHIND false", L"BEHIND false");
+  addOrder(101, false, 10, 20, 1, L"REVEAL UNIT", L"REVEAL UNIT");
+  addOrder(101, false, 10, 20, 1, L"CONSUME", L"CONSUME");
+  addOrder(101, false, 10, 20, 1, L"SPOILS NONE", L"SPOILS NONE");
+
+  CommandSimulationService::recalculateAfterOrdersValues(appData);
+
+  const UnitFlags& flags = unit->getFlagsAfterOrders();
+  CHECK(flags.guard);
+  CHECK_FALSE(flags.avoid);
+  CHECK_FALSE(flags.behind);
+  CHECK(flags.noaid);
+  CHECK(flags.reveal == UnitFlags::Reveal::Unit);
+  CHECK(flags.consume == UnitFlags::Consume::NoArgument);
+  CHECK(flags.spoils == UnitFlags::Spoils::None);
+}
+
+TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService restores report guard state after removing GUARD 0")
+{
+  Unit* unit = createUnit(101, 1);
+  REQUIRE(unit != nullptr);
+  UnitFlags reportedFlags;
+  reportedFlags.guard = true;
+  unit->setFlags(reportedFlags);
+  addOrder(101, false, 10, 20, 1, L"GUARD", L"GUARD 0");
+
+  CommandSimulationService::recalculateAfterOrdersValues(appData);
+  REQUIRE_FALSE(unit->getFlagsAfterOrders().guard);
+  CHECK(StringUtils::formatUnitFlags(unit->getFlagsAfterOrders()).empty());
+  CHECK(unit->getFlags().guard);
+
+  unit->setOrders({});
+  OrderBusinessLogic::syncOrderRepositoryForSavedUnit(appData, 101, false);
+  CommandSimulationService::recalculateAfterOrdersValues(appData);
+
+  CHECK(unit->getFlagsAfterOrders().guard);
+  CHECK(StringUtils::formatUnitFlags(unit->getFlagsAfterOrders()) == L"on guard");
+}
+
+TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService enables guard for an originally unguarded unit")
+{
+  Unit* unit = createUnit(101, 1);
+  REQUIRE(unit != nullptr);
+  REQUIRE_FALSE(unit->getFlags().guard);
+  addOrder(101, false, 10, 20, 1, L"GUARD", L"GUARD 1");
+
+  CommandSimulationService::recalculateAfterOrdersValues(appData);
+
+  CHECK(unit->getFlagsAfterOrders().guard);
+  CHECK(StringUtils::formatUnitFlags(unit->getFlagsAfterOrders()) == L"on guard");
+  CHECK_FALSE(unit->getFlags().guard);
+}
+
 TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService applies a valid COMBAT magic skill order")
 {
   Unit* unit = createUnit(101, 1);
@@ -388,6 +455,31 @@ TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService reca
   REQUIRE(unitNew != nullptr);
   std::wstring name = unitNew->getUnitNameAfterOrders();
   CHECK(!name.empty());
+}
+
+TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService applies formed unit flags only at matching coordinates")
+{
+  Unit* regularUnit = createUnit(1000, 1, 10, 20, 1);
+  createUnitNew(1000, 10, 20, 1);
+  createUnitNew(1000, 11, 20, 1);
+  UnitNew* firstUnitNew = newUnits.findByNumberAndCoordinates(1000, 10, 20, 1);
+  UnitNew* secondUnitNew = newUnits.findByNumberAndCoordinates(1000, 11, 20, 1);
+  REQUIRE(regularUnit != nullptr);
+  REQUIRE(firstUnitNew != nullptr);
+  REQUIRE(secondUnitNew != nullptr);
+
+  addOrder(1000, true, 10, 20, 1, L"NOAID 1", L"NOAID 1");
+  addOrder(1000, true, 11, 20, 1, L"NOAID 0", L"NOAID 0");
+  addOrder(1000, true, 11, 20, 1, L"SPOILS WALK", L"SPOILS WALK");
+
+  CommandSimulationService::recalculateAfterOrdersValues(appData);
+
+  CHECK(firstUnitNew->getFlagsAfterOrders().noaid);
+  CHECK_FALSE(secondUnitNew->getFlagsAfterOrders().noaid);
+  CHECK(secondUnitNew->getFlagsAfterOrders().spoils == UnitFlags::Spoils::Walk);
+  CHECK(firstUnitNew->getFlagsAfterOrders().spoils == UnitFlags::Spoils::Unset);
+  CHECK_FALSE(regularUnit->getFlagsAfterOrders().noaid);
+  CHECK(regularUnit->getFlagsAfterOrders().spoils == UnitFlags::Spoils::Unset);
 }
 
 TEST_CASE_METHOD(CommandSimulationServiceFixture, "CommandSimulationService recalculateAfterOrdersValues handles promote order")

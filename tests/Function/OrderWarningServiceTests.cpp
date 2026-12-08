@@ -94,7 +94,7 @@ class WarningUnitMock : public Unit
 {
 public:
   WarningUnitMock(int number, int faction, int x, int silver)
-    : Unit(number, L"Unit", faction, 0, x, 20, 1, {}, {}, 0, 0, 0, 0, 0, {}, 1, 1),
+    : Unit(number, L"Unit", faction, 0, x, 20, 1, {}, 0, 0, 0, 0, 0, {}, 1, 1),
       number(number), faction(faction), x(x), items{{L"SILV", silver}}
   {
   }
@@ -158,15 +158,61 @@ public:
   bool hasPeriod { false };
 };
 
+class WarningSkillMock : public Skill
+{
+public:
+  WarningSkillMock() : Skill(L"COMB", L"Combat") {}
+  const std::wstring& getIdentifierToken() const override { return token; }
+private:
+  std::wstring token { L"COMB" };
+};
+
+class WarningSkillRepositoryMock : public SkillRepository
+{
+public:
+  const Skill* findByIdentifier(const std::wstring& token) const override
+  {
+    return enabled && token == L"COMB" ? &combat : nullptr;
+  }
+  bool enabled { false };
+private:
+  WarningSkillMock combat;
+};
+
+class WarningNewUnitMock : public UnitNew
+{
+public:
+  WarningNewUnitMock()
+    : UnitNew(7, L"New", 0, 10, 20, 1, {}, {{ L"SILV", 100 }}, 0, 0, 0, 0, 0, {}, 1, 1, 100) {}
+};
+
+class WarningNewUnitRepositoryMock : public UnitNewRepository
+{
+public:
+  std::size_t size() const override { return enabled ? 1 : 0; }
+  const UnitNew& at(std::size_t) const override { return unit; }
+  UnitNew* findByNumberAndCoordinates(int number, int x, int y, int z) override
+  {
+    return enabled && number == 7 && x == 10 && y == 20 && z == 1 ? &unit : nullptr;
+  }
+  const UnitNew* findByNumberAndCoordinates(int number, int x, int y, int z) const override
+  {
+    return enabled && number == 7 && x == 10 && y == 20 && z == 1 ? &unit : nullptr;
+  }
+  bool enabled { false };
+private:
+  WarningNewUnitMock unit;
+};
+
 struct GiveTakeWarningFixture
 {
   WarningReportRepositoryMock reports;
   WarningFactionRepositoryMock factions;
   WarningItemRepositoryMock items;
-  WarningEmptyRepositoryMock<SkillRepository> skills;
+  WarningSkillRepositoryMock skills;
   WarningEmptyRepositoryMock<RegionRepository> regions;
   WarningUnitRepositoryMock units;
-  WarningEmptyRepositoryMock<UnitNewRepository> newUnits;
+  WarningNewUnitRepositoryMock newUnits;
   WarningEmptyRepositoryMock<BattleRepository> battles;
   WarningEmptyRepositoryMock<EventRepository> events;
   WarningEmptyRepositoryMock<StructureRepository> structures;
@@ -200,7 +246,6 @@ struct OrderWarningServiceFixture
   UnitRepository units;
   UnitNewRepository newUnits;
 
-  std::vector<std::wstring> emptyFlags;
   std::map<std::wstring, int> emptyItems;
   std::map<std::wstring, int> emptySkills;
 
@@ -235,7 +280,7 @@ struct OrderWarningServiceFixture
 
   Unit* createUnit(int unitNumber, int factionNumber, int x = 10, int y = 20, int z = 1, int structureId = 0)
   {
-    units.add(unitNumber, L"Test Unit", factionNumber, structureId, x, y, z, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+    units.add(unitNumber, L"Test Unit", factionNumber, structureId, x, y, z, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
     return units.findByNumber(unitNumber);
   }
 
@@ -585,6 +630,30 @@ TEST_CASE_METHOD(GiveTakeWarningFixture, "Commented FORM commands do not cause c
   OrderWarningService::runForMainFaction(appData);
 
   CHECK_FALSE(hasWarning(origin, L"Duplicate FORM 7"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TEACH recognizes a studying NEW unit")
+{
+  skills.enabled = true;
+  newUnits.enabled = true;
+  Unit& teacher = units.addUnit(100, 1, 10, 100);
+  teacher.setOrders({ L"FORM 7", L"STUDY COMB", L"END", L"TEACH NEW 7" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(teacher, L"TEACH: student unit NEW 7 not found"));
+  CHECK_FALSE(hasWarning(teacher, L"TEACH: student unit NEW 7 is not studying"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TEACH reports a missing NEW student even when an existing unit shares its number")
+{
+  Unit& teacher = units.addUnit(100, 1, 10, 100);
+  units.addUnit(7, 1, 10, 100);
+  teacher.addOrder(L"TEACH NEW 7");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(teacher, L"TEACH: student unit NEW 7 not found"));
 }
 
 TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warning explains insufficient inventory")

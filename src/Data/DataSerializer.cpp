@@ -58,6 +58,20 @@
 
 namespace
 {
+  void writeUnitFlags(std::wostream& file, const UnitFlags& flags)
+  {
+    file << L"{\"avoid\":" << (flags.avoid ? L"true" : L"false")
+         << L",\"behind\":" << (flags.behind ? L"true" : L"false")
+         << L",\"guard\":" << (flags.guard ? L"true" : L"false")
+         << L",\"hold\":" << (flags.hold ? L"true" : L"false")
+         << L",\"noaid\":" << (flags.noaid ? L"true" : L"false")
+         << L",\"nocross\":" << (flags.nocross ? L"true" : L"false")
+         << L",\"share\":" << (flags.share ? L"true" : L"false")
+         << L",\"reveal\":" << static_cast<int>(flags.reveal)
+         << L",\"spoils\":" << static_cast<int>(flags.spoils)
+         << L",\"consume\":" << static_cast<int>(flags.consume) << L"}";
+  }
+
   class FileSerializerServices : public DataSerializer::Services
   {
   public:
@@ -247,14 +261,6 @@ bool DataSerializer::saveToFile(const AppData& appData, const std::wstring& file
       file << L"      \"capacityRide\": " << unit.getCapacityRide() << L",\n";
       file << L"      \"capacityFly\": " << unit.getCapacityFly() << L",\n";
       file << L"      \"capacitySwim\": " << unit.getCapacitySwim() << L",\n";
-      file << L"      \"flags\": [";
-      const auto& flags = unit.getFlags();
-      for (size_t j = 0; j < flags.size(); ++j)
-      {
-        if (j > 0) file << L", ";
-        file << L"\"" << JsonUtils::escapeJsonString(flags[j]) << L"\"";
-      }
-      file << L"],\n";
       file << L"      \"items\": {";
       const auto& itemCounts = unit.getItems();
       size_t itemIndex = 0;
@@ -294,7 +300,11 @@ bool DataSerializer::saveToFile(const AppData& appData, const std::wstring& file
         file << L"\"" << JsonUtils::escapeJsonString(orders[j]) << L"\"";
       }
       file << L"],\n";
-      file << L"      \"onGuard\": " << (unit.isOnGuard() ? L"true" : L"false") << L"\n";
+      file << L"      \"flags\": ";
+      writeUnitFlags(file, unit.getFlags());
+      file << L",\n      \"flagsAfterOrders\": ";
+      writeUnitFlags(file, unit.getFlagsAfterOrders());
+      file << L"\n";
       file << L"    }";
     }
 
@@ -697,6 +707,52 @@ namespace
       return true;
     }
     return false;
+  }
+
+  bool parseUnitFlags(const std::wstring& object, UnitFlags& flags)
+  {
+    if (object.empty() || object.front() != L'{' || object.back() != L'}') return false;
+    auto readField = [&object](const std::wstring& key, std::wstring& value)
+    {
+      const std::wstring token = L"\"" + key + L"\"";
+      const std::size_t keyPos = object.find(token);
+      if (keyPos == std::wstring::npos) return false;
+      const std::size_t colonPos = object.find(L':', keyPos + token.size());
+      if (colonPos == std::wstring::npos) return false;
+      value = extractFieldValue(object, colonPos);
+      return true;
+    };
+    auto readBool = [&readField](const std::wstring& key, bool& value)
+    {
+      std::wstring field;
+      return readField(key, field) && parseJsonBool(field, value);
+    };
+    auto readEnum = [&readField](const std::wstring& key, int max, int& value)
+    {
+      std::wstring field;
+      return readField(key, field) && parseJsonNumber(field, value) &&
+             value >= 0 && value <= max && field == std::to_wstring(value);
+    };
+    int reveal = 0;
+    int spoils = 0;
+    int consume = 0;
+    if (!readBool(L"avoid", flags.avoid) ||
+        !readBool(L"behind", flags.behind) ||
+        !readBool(L"guard", flags.guard) ||
+        !readBool(L"hold", flags.hold) ||
+        !readBool(L"noaid", flags.noaid) ||
+        !readBool(L"nocross", flags.nocross) ||
+        !readBool(L"share", flags.share) ||
+        !readEnum(L"reveal", static_cast<int>(UnitFlags::Reveal::Faction), reveal) ||
+        !readEnum(L"spoils", static_cast<int>(UnitFlags::Spoils::All), spoils) ||
+        !readEnum(L"consume", static_cast<int>(UnitFlags::Consume::Faction), consume))
+    {
+      return false;
+    }
+    flags.reveal = static_cast<UnitFlags::Reveal>(reveal);
+    flags.spoils = static_cast<UnitFlags::Spoils>(spoils);
+    flags.consume = static_cast<UnitFlags::Consume>(consume);
+    return true;
   }
 
   std::vector<std::wstring> parseJsonStringArray(const std::wstring& jsonArray)
@@ -1404,9 +1460,8 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
 
         int number = 0, factionNumber = 0, structureId = 0, x = 0, y = 0, z = 1, month = 0, year = 0, weight = 0;
         int capacityWalk = 0, capacityRide = 0, capacityFly = 0, capacitySwim = 0;
-        bool onGuard = false;
         std::wstring name, combatMagicSkill;
-        std::vector<std::wstring> flags, skillStrings, canStudySkills, orders;
+        std::vector<std::wstring> skillStrings, canStudySkills, orders;
         std::map<std::wstring, int> skills;
         std::map<std::wstring, int> itemCounts;
 
@@ -1444,7 +1499,6 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
         if (extractObjectFieldValue(L"capacityRide", fieldValue)) parseJsonNumber(fieldValue, capacityRide);
         if (extractObjectFieldValue(L"capacityFly", fieldValue)) parseJsonNumber(fieldValue, capacityFly);
         if (extractObjectFieldValue(L"capacitySwim", fieldValue)) parseJsonNumber(fieldValue, capacitySwim);
-        if (extractObjectFieldValue(L"flags", fieldValue))       flags = parseJsonStringArray(fieldValue);
         if (extractObjectFieldValue(L"items", fieldValue))
         {
           itemCounts = parseJsonStringIntMap(fieldValue);
@@ -1453,7 +1507,20 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
         if (extractObjectFieldValue(L"combatMagicSkill", fieldValue)) parseJsonString(fieldValue, combatMagicSkill);
         if (extractObjectFieldValue(L"canStudySkills", fieldValue)) canStudySkills = parseJsonStringArray(fieldValue);
         if (extractObjectFieldValue(L"orders", fieldValue))      orders = parseJsonStringArray(fieldValue);
-        if (extractObjectFieldValue(L"onGuard", fieldValue))     parseJsonBool(fieldValue, onGuard);
+        UnitFlags flags;
+        if (!extractObjectFieldValue(L"flags", fieldValue) || !parseUnitFlags(fieldValue, flags))
+        {
+          lastError_ = L"Invalid flags for unit " + std::to_wstring(number);
+          appData.clear();
+          return false;
+        }
+        UnitFlags flagsAfterOrders;
+        if (!extractObjectFieldValue(L"flagsAfterOrders", fieldValue) || !parseUnitFlags(fieldValue, flagsAfterOrders))
+        {
+          lastError_ = L"Invalid flagsAfterOrders for unit " + std::to_wstring(number);
+          appData.clear();
+          return false;
+        }
 
         static const std::wregex skillDetailPattern(L"(\\[([^\\]]+)\\]\\s+)?(\\d+)");
         for (const std::wstring& skillString : skillStrings)
@@ -1494,33 +1561,31 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
           }
         }
 
-        appData.unitRepository().add(number, name, factionNumber, structureId, x, y, z, flags, itemCounts,
-                                    weight, capacityWalk, capacityRide, capacityFly,
-                                    capacitySwim, skills, month, year);
-        if (Unit* loadedUnit = appData.unitRepository().findByNumber(number))
+        if (!appData.unitRepository().add(number, name, factionNumber, structureId, x, y, z,
+                                          itemCounts, weight, capacityWalk, capacityRide,
+                                          capacityFly, capacitySwim, skills, month, year, flags))
         {
-          loadedUnit->setCombatMagicSkill(std::move(combatMagicSkill));
+          lastError_ = L"Failed to load unit " + std::to_wstring(number) + L": " +
+                       appData.unitRepository().getLastError();
+          appData.clear();
+          return false;
         }
+        Unit* loadedUnit = appData.unitRepository().findByNumber(number);
+        if (!loadedUnit)
+        {
+          lastError_ = L"Failed to find loaded unit " + std::to_wstring(number);
+          appData.clear();
+          return false;
+        }
+        loadedUnit->setFlagsAfterOrders(flagsAfterOrders);
+        loadedUnit->setCombatMagicSkill(std::move(combatMagicSkill));
         if (!orders.empty())
         {
-          if (Unit* loadedUnit = appData.unitRepository().findByNumber(number))
-          {
-            loadedUnit->setOrders(std::move(orders));
-          }
+          loadedUnit->setOrders(std::move(orders));
         }
         if (!canStudySkills.empty())
         {
-          if (Unit* loadedUnit = appData.unitRepository().findByNumber(number))
-          {
-            loadedUnit->setCanStudySkillTokens(std::move(canStudySkills));
-          }
-        }
-        if (onGuard)
-        {
-          if (Unit* loadedUnit = appData.unitRepository().findByNumber(number))
-          {
-            loadedUnit->setOnGuard(true);
-          }
+          loadedUnit->setCanStudySkillTokens(std::move(canStudySkills));
         }
         pos = objEnd + 1;
       }

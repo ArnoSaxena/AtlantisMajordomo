@@ -56,7 +56,7 @@ struct OrderBusinessLogicFixture
   UnitRepository units;
   UnitNewRepository newUnits;
 
-  std::vector<std::wstring> emptyFlags;
+  UnitFlags emptyFlags;
   std::map<std::wstring, int> emptyItems;
   std::map<std::wstring, int> emptySkills;
 
@@ -91,7 +91,7 @@ struct OrderBusinessLogicFixture
 
   Unit* createUnit(int unitNumber, int factionNumber, int x = 10, int y = 20, int z = 1, int structureId = 0)
   {
-    units.add(unitNumber, L"Test Unit", factionNumber, structureId, x, y, z, emptyFlags, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1, false);
+    units.add(unitNumber, L"Test Unit", factionNumber, structureId, x, y, z, emptyItems, 100, 500, 1000, 0, 200, emptySkills, 1, 1);
     return units.findByNumber(unitNumber);
   }
 

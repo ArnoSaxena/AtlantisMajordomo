@@ -30,7 +30,7 @@ struct UnitNewFixture
   int x = 10;
   int y = 20;
   int z = 1;
-  std::vector<std::wstring> emptyFlags;
+  UnitFlags emptyFlags;
   std::map<std::wstring, int> emptyItems;
   int weight = 100;
   int capWalk = 500;
@@ -135,30 +135,71 @@ TEST_CASE_METHOD(UnitNewFixture, "UnitNew setStructureId sets structure", "[Unit
 
 TEST_CASE_METHOD(UnitNewFixture, "UnitNew getFlags returns flags", "[UnitNew]")
 {
-  std::vector<std::wstring> flags{L"Guard", L"Hold"};
+  UnitFlags flags;
+  flags.guard = true;
+  flags.hold = true;
   UnitNew unit(unitNumber, unitName, structureId, x, y, z, flags, emptyItems,
                weight, capWalk, capRide, capFly, capSwim, emptySkills, month, year, originUnit);
-  CHECK(unit.getFlags().size() == 2);
-  CHECK(((unit.getFlags()[0] == L"Guard") || (unit.getFlags()[1] == L"Guard")));
+  CHECK(unit.getFlags().guard);
+  CHECK(unit.getFlags().hold);
+  CHECK(unit.getFlagsAfterOrders().guard);
 }
 
-TEST_CASE_METHOD(UnitNewFixture, "UnitNew addFlag adds flag", "[UnitNew]")
+TEST_CASE_METHOD(UnitNewFixture, "UnitNew stores an independent snapshot of flags after orders", "[UnitNew]")
 {
   UnitNew unit(unitNumber, unitName, structureId, x, y, z, emptyFlags, emptyItems,
                weight, capWalk, capRide, capFly, capSwim, emptySkills, month, year, originUnit);
-  unit.addFlag(L"Hold");
-  
-  const auto& flags = unit.getFlags();
-  CHECK(std::find(flags.begin(), flags.end(), L"Hold") != flags.end());
+  UnitFlags flags;
+  flags.avoid = true;
+  flags.behind = true;
+  flags.guard = true;
+  flags.hold = true;
+  flags.noaid = true;
+  flags.nocross = true;
+  flags.share = true;
+  flags.reveal = UnitFlags::Reveal::Unit;
+  flags.spoils = UnitFlags::Spoils::None;
+  flags.consume = UnitFlags::Consume::Faction;
+  unit.setFlagsAfterOrders(flags);
+
+  flags.avoid = false;
+  flags.reveal = UnitFlags::Reveal::Unset;
+  const auto& stored = unit.getFlagsAfterOrders();
+  CHECK(stored.avoid);
+  CHECK(stored.behind);
+  CHECK(stored.guard);
+  CHECK(stored.hold);
+  CHECK(stored.noaid);
+  CHECK(stored.nocross);
+  CHECK(stored.share);
+  CHECK(stored.reveal == UnitFlags::Reveal::Unit);
+  CHECK(stored.spoils == UnitFlags::Spoils::None);
+  CHECK(stored.consume == UnitFlags::Consume::Faction);
 }
 
-TEST_CASE_METHOD(UnitNewFixture, "UnitNew clearFlags removes all flags", "[UnitNew]")
+TEST_CASE_METHOD(UnitNewFixture, "UnitNew flags after orders do not replace existing flags", "[UnitNew]")
 {
-  std::vector<std::wstring> flags{L"Guard", L"Hold"};
-  UnitNew unit(unitNumber, unitName, structureId, x, y, z, flags, emptyItems,
+  UnitFlags reportFlags;
+  reportFlags.hold = true;
+  UnitNew unit(unitNumber, unitName, structureId, x, y, z, reportFlags, emptyItems,
                weight, capWalk, capRide, capFly, capSwim, emptySkills, month, year, originUnit);
-  unit.clearFlags();
-  CHECK(unit.getFlags().empty());
+  UnitFlags flagsAfterOrders;
+  flagsAfterOrders.guard = true;
+  unit.setFlagsAfterOrders(flagsAfterOrders);
+
+  CHECK(unit.getFlagsAfterOrders().guard);
+  CHECK(unit.getFlags().hold);
+  CHECK_FALSE(unit.getFlags().guard);
+}
+
+TEST_CASE_METHOD(UnitNewFixture, "UnitNew can replace its initial flags", "[UnitNew]")
+{
+  UnitNew unit(unitNumber, unitName, structureId, x, y, z, emptyFlags, emptyItems,
+               weight, capWalk, capRide, capFly, capSwim, emptySkills, month, year, originUnit);
+  UnitFlags flags;
+  flags.hold = true;
+  unit.setFlags(flags);
+  CHECK(unit.getFlags().hold);
 }
 
 TEST_CASE_METHOD(UnitNewFixture, "UnitNew getItems returns items", "[UnitNew]")
@@ -320,11 +361,11 @@ TEST_CASE_METHOD(UnitNewFixture, "UnitNew setYear sets year", "[UnitNew]")
   CHECK(unit.getYear() == 75);
 }
 
-TEST_CASE_METHOD(UnitNewFixture, "UnitNew isOnGuard returns false by default", "[UnitNew]")
+TEST_CASE_METHOD(UnitNewFixture, "UnitNew guard flag is false by default", "[UnitNew]")
 {
   UnitNew unit(unitNumber, unitName, structureId, x, y, z, emptyFlags, emptyItems,
                weight, capWalk, capRide, capFly, capSwim, emptySkills, month, year, originUnit);
-  CHECK_FALSE(unit.isOnGuard());
+  CHECK_FALSE(unit.getFlagsAfterOrders().guard);
 }
 
 TEST_CASE_METHOD(UnitNewFixture, "UnitNew getWarnings returns warnings", "[UnitNew]")
@@ -358,7 +399,8 @@ TEST_CASE_METHOD(UnitNewFixture, "UnitNew clearWarnings removes all warnings", "
 
 TEST_CASE_METHOD(UnitNewFixture, "UnitNew copy constructor", "[UnitNew]")
 {
-  std::vector<std::wstring> flags{L"Hold"};
+  UnitFlags flags;
+  flags.hold = true;
   std::map<std::wstring, int> items{{L"Horse", 10}};
   std::map<std::wstring, int> skills{{L"Combat", 3}};
   

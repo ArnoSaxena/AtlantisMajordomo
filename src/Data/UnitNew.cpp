@@ -31,7 +31,7 @@ UnitNew::UnitNew(int unitNumber,
                  int xCoordinate,
                  int yCoordinate,
                  int zCoordinate,
-                 std::vector<std::wstring> flags,
+                 UnitFlags flags,
                  std::map<std::wstring, int> items,
                  int weight,
                  int capacityWalk,
@@ -50,7 +50,8 @@ UnitNew::UnitNew(int unitNumber,
   , xCoordinate_(xCoordinate)
   , yCoordinate_(yCoordinate)
   , zCoordinate_(zCoordinate)
-  , flags_(std::move(flags))
+  , flags_(flags)
+  , flagsAfterOrders_(flags)
   , items_(std::move(items))
   , weight_(weight)
   , capacityWalk_(capacityWalk)
@@ -116,9 +117,14 @@ int UnitNew::getZCoordinate() const
   return zCoordinate_;
 }
 
-const std::vector<std::wstring>& UnitNew::getFlags() const
+const UnitFlags& UnitNew::getFlags() const
 {
   return flags_;
+}
+
+const UnitFlags& UnitNew::getFlagsAfterOrders() const
+{
+  return flagsAfterOrders_;
 }
 
 const std::map<std::wstring, int>& UnitNew::getItems() const
@@ -186,12 +192,6 @@ int UnitNew::getYear() const
   return year_;
 }
 
-bool UnitNew::isOnGuard() const
-{
-  // New units are not on guard.
-  return false;
-}
-
 int UnitNew::getOriginUnit() const
 {
   return originUnit_;
@@ -224,9 +224,14 @@ void UnitNew::setCoordinates(int xCoordinate, int yCoordinate, int zCoordinate)
   zCoordinate_ = zCoordinate;
 }
 
-void UnitNew::setFlags(std::vector<std::wstring> flags)
+void UnitNew::setFlags(UnitFlags flags)
 {
-  flags_ = std::move(flags);
+  flags_ = flags;
+}
+
+void UnitNew::setFlagsAfterOrders(UnitFlags flags)
+{
+  flagsAfterOrders_ = flags;
 }
 
 void UnitNew::setItems(std::map<std::wstring, int> itemCounts)
@@ -237,11 +242,6 @@ void UnitNew::setItems(std::map<std::wstring, int> itemCounts)
 void UnitNew::setItemsAfterOrders(std::map<std::wstring, int> itemsAfterOrders)
 {
   itemsAfterOrders_ = std::move(itemsAfterOrders);
-}
-
-void UnitNew::addFlag(std::wstring flag)
-{
-  flags_.push_back(std::move(flag));
 }
 
 void UnitNew::setItem(std::wstring itemToken, int amount)
@@ -262,11 +262,6 @@ void UnitNew::setItemAfterOrders(std::wstring itemToken, int amount)
   }
 
   itemsAfterOrders_[std::move(itemToken)] = amount;
-}
-
-void UnitNew::clearFlags()
-{
-  flags_.clear();
 }
 
 void UnitNew::clearItems()

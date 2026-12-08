@@ -66,20 +66,16 @@ public:
     orders = std::move(value);
   }
 
-  bool isOnGuard() const override
-  {
-    return onGuard;
-  }
-
-  void setOnGuard(bool value) override
-  {
-    onGuard = value;
-  }
-
 private:
   std::vector<std::wstring> orders;
-  bool onGuard { false };
 };
+
+void setGuard(Unit& unit)
+{
+  UnitFlags flags = unit.getFlagsAfterOrders();
+  flags.guard = true;
+  unit.setFlagsAfterOrders(flags);
+}
 
 class UnitNewMock : public UnitNew
 {
@@ -267,11 +263,10 @@ public:
   {
     auto unit = std::make_unique<UnitMock>(
       unitNumber, L"Test Unit", factionNumber, 0, x, y, z,
-      std::vector<std::wstring>{},
       std::map<std::wstring, int>{},
       0, 0, 0, 0, 0,
       std::map<std::wstring, int>{},
-      month, year, false);
+      month, year);
     unit->setOrders(std::move(orders));
     Unit& result = *unit;
     units.push_back(std::move(unit));
@@ -317,7 +312,7 @@ public:
   {
     auto unit = std::make_unique<UnitNewMock>(
       unitNumber, L"New Unit", 0, x, y, z,
-      std::vector<std::wstring>{},
+      UnitFlags{},
       std::map<std::wstring, int>{},
       0, 0, 0, 0, 0,
       std::map<std::wstring, int>{},
@@ -382,11 +377,11 @@ TEST_CASE_METHOD(TradeTaxUtilsFixture, "Tax report counts people with TAX orders
   Unit& first = units.addUnit(4104, 42, 4, 5, 1, 6, 10, { L"@tax", L"TAX" });
   first.setItems({ { L"TEST_MEN", 8 } });
   first.setItemsAfterOrders({ { L"TEST_MEN", 3 } });
-  first.setOnGuard(true);
+  setGuard(first);
   Unit& second = units.addUnit(96, 42, 4, 5, 1, 6, 10, { L"TAX" });
   second.setItemsAfterOrders({ { L"TEST_MEN", 4 } });
   Unit& guard = units.addUnit(20, 99, 4, 5, 1, 6, 10);
-  guard.setOnGuard(true);
+  setGuard(guard);
 
   CHECK(TradeTaxUtils::buildTaxReportText(appData, region) ==
     L"Guarding faction: 42, 99\r\n"
@@ -565,7 +560,7 @@ TEST_CASE_METHOD(TradeTaxUtilsFixture, "Tax report excludes stale units and guar
   const Region& region = regions.addRegion(4, 5, 1, 6, 10, 50, 0);
   Unit& stale = units.addUnit(4104, 42, 4, 5, 1, 5, 10, { L"TAX" });
   stale.setItemsAfterOrders({ { L"TEST_MEN", 3 } });
-  stale.setOnGuard(true);
+  setGuard(stale);
 
   CHECK(TradeTaxUtils::buildTaxReportText(appData, region) ==
     L"Guarding faction: none\r\n"
@@ -583,7 +578,7 @@ TEST_CASE_METHOD(TradeTaxUtilsFixture, "Tax report excludes units and guards on 
   const Region& region = regions.addRegion(4, 5, 1, 6, 10, 50, 0);
   Unit& elsewhere = units.addUnit(4104, 42, 4, 5, 2, 6, 10, { L"TAX" });
   elsewhere.setItemsAfterOrders({ { L"TEST_MEN", 3 } });
-  elsewhere.setOnGuard(true);
+  setGuard(elsewhere);
 
   CHECK(TradeTaxUtils::buildTaxReportText(appData, region) ==
     L"Guarding faction: none\r\n"
@@ -601,7 +596,7 @@ TEST_CASE_METHOD(TradeTaxUtilsFixture, "Tax report shows a foreign guarding fact
   const Region& region = regions.addRegion(4, 5, 1, 6, 10, 50, 0);
   Unit& foreign = units.addUnit(4104, 99, 4, 5, 1, 6, 10, { L"TAX" });
   foreign.setItemsAfterOrders({ { L"TEST_MEN", 3 } });
-  foreign.setOnGuard(true);
+  setGuard(foreign);
 
   CHECK(TradeTaxUtils::buildTaxReportText(appData, region) ==
     L"Guarding faction: 99\r\n"
@@ -611,6 +606,20 @@ TEST_CASE_METHOD(TradeTaxUtilsFixture, "Tax report shows a foreign guarding fact
     L"Maximum possible taxers: 1\r\n"
     L"Additional taxers needed: 1\r\n\r\n"
     L"Taxing units:\r\nnone");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Tax report follows the typed guard flag", "[TradeTaxUtils][TaxReport]")
+{
+  reports.addPeriod(6, 10);
+  const Region& region = regions.addRegion(4, 5, 1, 6, 10, 50, 0);
+  Unit& unit = units.addUnit(4104, 99, 4, 5, 1, 6, 10);
+  setGuard(unit);
+  CHECK(TradeTaxUtils::buildTaxReport(appData, region).summaryText.find(L"Guarding faction: 99") != std::wstring::npos);
+
+  UnitFlags flags = unit.getFlagsAfterOrders();
+  flags.guard = false;
+  unit.setFlagsAfterOrders(flags);
+  CHECK(TradeTaxUtils::buildTaxReport(appData, region).summaryText.find(L"Guarding faction: none") != std::wstring::npos);
 }
 
 TEST_CASE_METHOD(TradeTaxUtilsFixture, "TradeTaxUtils produces no rows without a main faction", "[TradeTaxUtils]")

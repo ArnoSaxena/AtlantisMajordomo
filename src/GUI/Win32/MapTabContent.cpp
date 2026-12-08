@@ -558,13 +558,13 @@ bool MapTabContent::create(HWND parentWindow, HINSTANCE instance, AppData& appDa
     0,
     L"STATIC",
     L"",
-    WS_CHILD | SS_LEFT,
+    WS_CHILD | SS_OWNERDRAW,
     0,
     0,
     100,
     40,
     parentWindow,
-    nullptr,
+    reinterpret_cast<HMENU>(static_cast<INT_PTR>(kUnitFlagsLabelControlId)),
     instance,
     nullptr
   );

@@ -233,11 +233,10 @@ public:
   {
     auto unit = std::make_unique<Unit>(
       unitNumber, L"Test Unit", 42, structureId, x, y, z,
-      std::vector<std::wstring>{},
       std::move(items),
       0, 0, 0, 0, 0,
       std::map<std::wstring, int>{},
-      6, 10, false);
+      6, 10);
     unit->setFutureStructureId(futureStructureId);
     unit->setItemsAfterOrders(std::move(itemsAfterOrders));
     Unit& result = *unit;
@@ -283,7 +282,7 @@ public:
   {
     auto unit = std::make_unique<UnitNew>(
       unitNumber, L"Test New Unit", structureId, x, y, z,
-      std::vector<std::wstring>{},
+      UnitFlags{},
       std::move(items),
       0, 0, 0, 0, 0,
       std::map<std::wstring, int>{},
@@ -346,8 +345,8 @@ TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils derives all moveme
   items.addItem(L"CARRY", L"Carried item", 2, 10, 5, 3, 4);
   const Unit unit(
     1, L"Test Unit", 42, 0, 1, 2, 1,
-    {}, { { L"CARRY", 2 } },
-    0, 0, 0, 0, 0, {}, 6, 10, false);
+    { { L"CARRY", 2 } },
+    0, 0, 0, 0, 0, {}, 6, 10);
 
   const UnitCapacityUtils::UnitCapacities capacities =
     UnitCapacityUtils::getUnitCapacities(unit, appData);
@@ -367,8 +366,8 @@ TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils uses the post-orde
   items.addItem(L"CARRY", L"Carried item", 2, 10, 5, 3, 4);
   const Unit unit(
     1, L"Test Unit", 42, 0, 1, 2, 1,
-    {}, { { L"CARRY", 2 } },
-    0, 0, 0, 0, 0, {}, 6, 10, false);
+    { { L"CARRY", 2 } },
+    0, 0, 0, 0, 0, {}, 6, 10);
   Unit unitWithOrders = unit;
   unitWithOrders.setItemsAfterOrders({ { L"CARRY", 1 }, { L"MISSING", 4 } });
 
@@ -406,8 +405,8 @@ TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils ignores unknown an
   items.addItem(L"CARRY", L"Carried item", 2, 10, 5, 3, 4);
   const Unit unit(
     1, L"Test Unit", 42, 0, 1, 2, 1,
-    {}, { { L"CARRY", 0 }, { L"MISSING", 3 } },
-    0, 0, 0, 0, 0, {}, 6, 10, false);
+    { { L"CARRY", 0 }, { L"MISSING", 3 } },
+    0, 0, 0, 0, 0, {}, 6, 10);
 
   const UnitCapacityUtils::UnitCapacities capacities =
     UnitCapacityUtils::getUnitCapacities(unit, appData);
@@ -424,7 +423,7 @@ TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils returns empty ship
 {
   const Unit unit(
     1, L"Test Unit", 42, 0, 1, 2, 1,
-    {}, {}, 0, 0, 0, 0, 0, {}, 6, 10, false);
+    {}, 0, 0, 0, 0, 0, {}, 6, 10);
 
   const UnitCapacityUtils::ShipCapacities capacities =
     UnitCapacityUtils::getShipCapacities(unit, appData);
@@ -441,7 +440,7 @@ TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils rejects a structur
   structureInfo.addInfo(L"building", false, false);
   const Unit unit(
     1, L"Test Unit", 42, 7, 1, 2, 1,
-    {}, {}, 0, 0, 0, 0, 0, {}, 6, 10, false);
+    {}, 0, 0, 0, 0, 0, {}, 6, 10);
 
   const UnitCapacityUtils::ShipCapacities capacities =
     UnitCapacityUtils::getShipCapacities(unit, appData);
@@ -457,7 +456,7 @@ TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils falls back to the 
   structureInfo.addInfo(L"ship", true, false, L"BOAT");
   const Unit unit(
     1, L"Test Unit", 42, 7, 1, 2, 1,
-    {}, {}, 0, 0, 0, 0, 0, {}, 6, 10, false);
+    {}, 0, 0, 0, 0, 0, {}, 6, 10);
 
   const UnitCapacityUtils::ShipCapacities capacities =
     UnitCapacityUtils::getShipCapacities(unit, appData);
@@ -480,7 +479,7 @@ TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils sums flying fleet 
   structureInfo.addInfo(L"fleet", true, false);
   const Unit unit(
     1, L"Test Unit", 42, 7, 1, 2, 1,
-    {}, {}, 0, 0, 0, 0, 0, {}, 6, 10, false);
+    {}, 0, 0, 0, 0, 0, {}, 6, 10);
 
   const UnitCapacityUtils::ShipCapacities capacities =
     UnitCapacityUtils::getShipCapacities(unit, appData);

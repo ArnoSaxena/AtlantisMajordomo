@@ -32,7 +32,6 @@ Unit::Unit(int unitNumber,
           int xCoordinate,
           int yCoordinate,
           int zCoordinate,
-          std::vector<std::wstring> flags,
           std::map<std::wstring, int> items,
           int weight,
           int capacityWalk,
@@ -42,7 +41,7 @@ Unit::Unit(int unitNumber,
           std::map<std::wstring, int> skills,
           int month,
           int year,
-          bool onGuard)
+          UnitFlags flags)
   : unitNumber_(unitNumber)
   , unitName_(std::move(unitName))
   , unitNameAfterOrders_()
@@ -52,7 +51,8 @@ Unit::Unit(int unitNumber,
   , xCoordinate_(xCoordinate)
   , yCoordinate_(yCoordinate)
   , zCoordinate_(zCoordinate)
-  , flags_(std::move(flags))
+  , flags_(flags)
+  , flagsAfterOrders_(flags)
   , items_(std::move(items))
   , weight_(weight)
   , capacityWalk_(capacityWalk)
@@ -62,7 +62,6 @@ Unit::Unit(int unitNumber,
   , skills_(std::move(skills))
   , month_(month)
   , year_(year)
-  , onGuard_(onGuard)
 {
 }
 
@@ -116,9 +115,14 @@ int Unit::getZCoordinate() const
   return zCoordinate_;
 }
 
-const std::vector<std::wstring>& Unit::getFlags() const
+const UnitFlags& Unit::getFlags() const
 {
   return flags_;
+}
+
+const UnitFlags& Unit::getFlagsAfterOrders() const
+{
+  return flagsAfterOrders_;
 }
 
 const std::map<std::wstring, int>& Unit::getItems() const
@@ -201,11 +205,6 @@ int Unit::getYear() const
   return year_;
 }
 
-bool Unit::isOnGuard() const
-{
-  return onGuard_;
-}
-
 void Unit::setUnitName(std::wstring unitName)
 {
   unitName_ = std::move(unitName);
@@ -238,9 +237,14 @@ void Unit::setCoordinates(int xCoordinate, int yCoordinate, int zCoordinate)
   zCoordinate_ = zCoordinate;
 }
 
-void Unit::setFlags(std::vector<std::wstring> flags)
+void Unit::setFlags(UnitFlags flags)
 {
-  flags_ = std::move(flags);
+  flags_ = flags;
+}
+
+void Unit::setFlagsAfterOrders(UnitFlags flags)
+{
+  flagsAfterOrders_ = flags;
 }
 
 void Unit::setItems(std::map<std::wstring, int> items)
@@ -251,11 +255,6 @@ void Unit::setItems(std::map<std::wstring, int> items)
 void Unit::setItemsAfterOrders(std::map<std::wstring, int> items)
 {
   itemsAfterOrders_ = std::move(items);
-}
-
-void Unit::addFlag(std::wstring flag)
-{
-  flags_.push_back(std::move(flag));
 }
 
 void Unit::setItem(std::wstring itemToken, int amount)
@@ -276,11 +275,6 @@ void Unit::setItemAfterOrders(std::wstring itemToken, int amount)
   }
 
   itemsAfterOrders_[std::move(itemToken)] = amount;
-}
-
-void Unit::clearFlags()
-{
-  flags_.clear();
 }
 
 void Unit::clearItems()
@@ -357,11 +351,6 @@ void Unit::setMonth(int month)
 void Unit::setYear(int year)
 {
   year_ = year;
-}
-
-void Unit::setOnGuard(bool onGuard)
-{
-  onGuard_ = onGuard;
 }
 
 void Unit::addSkill(std::wstring token, int days)

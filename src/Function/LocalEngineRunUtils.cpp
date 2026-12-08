@@ -7,7 +7,10 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
+#include <set>
 #include <sstream>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -94,19 +97,6 @@ bool removeMatchingFiles(const std::filesystem::path& folder,
   return true;
 }
 
-bool hasOrderFile(const std::filesystem::path& folder,
-                  int factionNumber,
-                  LocalEngineFileOperations::IFileOperations& fileOperations)
-{
-  const std::filesystem::path singular = folder / (L"order." + std::to_wstring(factionNumber));
-  bool isFile = false;
-  if (fileOperations.isRegularFile(singular, isFile) && isFile) return true;
-
-  const std::filesystem::path plural = folder / (L"orders." + std::to_wstring(factionNumber));
-  if (!fileOperations.isRegularFile(plural, isFile)) return false;
-  return isFile;
-}
-
 int readTurnNumberFromFile(const std::filesystem::path& path,
                            const LocalEngineFileOperations::IFileOperations& fileOperations)
 {
@@ -127,80 +117,169 @@ int readTurnNumberFromFile(const std::filesystem::path& path,
   return 0;
 }
 
+struct PlayerOutput
+{
+  std::filesystem::path path;
+  std::string content;
+  std::string updated;
+  int turn { 0 };
+};
+
+std::string_view trimAscii(std::string_view text)
+{
+  const auto first = text.find_first_not_of(" \t\r");
+  if (first == std::string_view::npos) return {};
+  return text.substr(first, text.find_last_not_of(" \t\r") - first + 1);
+}
+
+bool parseNumber(std::string_view text, int& number)
+{
+  text = trimAscii(text);
+  if (text.empty()) return false;
+  int result = 0;
+  for (const char digit : text)
+  {
+    if (digit < '0' || digit > '9' || result > (std::numeric_limits<int>::max() - (digit - '0')) / 10)
+      return false;
+    result = result * 10 + digit - '0';
+  }
+  number = result;
+  return true;
+}
+
+bool readPlayerTurn(const std::string& content, int& turn)
+{
+  std::size_t start = 0;
+  while (start < content.size())
+  {
+    const std::size_t end = content.find('\n', start);
+    const auto line = trimAscii(std::string_view(content).substr(
+      start, end == std::string::npos ? std::string::npos : end - start));
+    if (line.substr(0, 11) == "TurnNumber:")
+      return parseNumber(line.substr(11), turn);
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return false;
+}
+
+bool updatePlayerOutput(PlayerOutput& file, int currentTurn, const std::set<int>& factions,
+                        std::set<int>& updatedFactions, bool updateTurn)
+{
+  bool selected = false;
+  bool foundLastOrders = false;
+  int currentFaction = 0;
+  std::size_t start = 0;
+  while (start < file.content.size())
+  {
+    const std::size_t newline = file.content.find('\n', start);
+    const std::size_t end = newline == std::string::npos ? file.content.size() : newline;
+    const std::string_view line(file.content.data() + start, end - start);
+    const std::size_t keyStart = line.find_first_not_of(" \t");
+    const auto field = keyStart == std::string_view::npos ? std::string_view {} : line.substr(keyStart);
+    const bool turnLine = field.substr(0, 11) == "TurnNumber:";
+    const bool factionLine = field.substr(0, 8) == "Faction:";
+    const bool lastOrdersLine = field.substr(0, 11) == "LastOrders:";
+
+    if (factionLine)
+    {
+      if (selected && !foundLastOrders) return false;
+      currentFaction = 0;
+      selected = parseNumber(field.substr(8), currentFaction) && factions.count(currentFaction) != 0;
+      foundLastOrders = false;
+    }
+
+    const bool replaceValue = (turnLine && updateTurn) || (lastOrdersLine && selected);
+    if (lastOrdersLine && selected)
+    {
+      if (foundLastOrders) return false;
+      foundLastOrders = true;
+      updatedFactions.insert(currentFaction);
+    }
+    if (replaceValue)
+    {
+      std::size_t valueStart = keyStart + 11;
+      while (valueStart < line.size() && (line[valueStart] == ' ' || line[valueStart] == '\t')) ++valueStart;
+      std::size_t valueEnd = line.size();
+      while (valueEnd > valueStart && (line[valueEnd - 1] == ' ' || line[valueEnd - 1] == '\t' || line[valueEnd - 1] == '\r')) --valueEnd;
+      file.updated.append(line.data(), valueStart);
+      if (valueStart == keyStart + 11) file.updated.push_back(' ');
+      file.updated += std::to_string(currentTurn);
+      file.updated.append(line.data() + valueEnd, line.size() - valueEnd);
+    }
+    else
+    {
+      file.updated.append(line.data(), line.size());
+    }
+    if (newline == std::string::npos) break;
+    file.updated.push_back('\n');
+    start = newline + 1;
+  }
+  return !selected || foundLastOrders;
+}
+
 bool updatePlayerOrderTurns(const std::filesystem::path& folder,
+                            const std::vector<LocalEngineFileOperations::DirectoryEntry>& entries,
                             LocalEngineFileOperations::IFileOperations& fileOperations)
 {
-  const std::filesystem::path playerFile = folder / L"player.in";
-  const int playersTurn = readTurnNumberFromFile(folder / L"players.in", fileOperations);
-  bool playerFileExists = false;
-  if (!fileOperations.exists(playerFile, playerFileExists))
+  std::set<int> factions;
+  bool hasPlayersOutput = false;
+  bool hasPlayerOutput = false;
+  for (const auto& entry : entries)
   {
-    return false;
+    if (!entry.isRegularFile) continue;
+    int number = 0;
+    if (numberedFileFromPath(entry.path, L"order.", number) ||
+        numberedFileFromPath(entry.path, L"orders.", number))
+      factions.insert(number);
+    if (entry.path.filename() == L"players.out") hasPlayersOutput = true;
+    if (entry.path.filename() == L"player.out") hasPlayerOutput = true;
   }
-  if (!playerFileExists) return true;
+  if (factions.empty() && !hasPlayerOutput) return true;
+  if (!hasPlayersOutput && !hasPlayerOutput) return false;
 
-  std::wstring content;
-  if (!fileOperations.readTextFile(playerFile, content)) return false;
-
-  std::vector<std::wstring> lines;
-  std::wistringstream input(content);
-  std::wstring line;
-  int currentTurn = 0;
-  int playerTurn = 0;
-  bool foundTurn = false;
-  while (std::getline(input, line))
+  std::vector<PlayerOutput> files;
+  for (const auto& [name, present] : {
+         std::pair { L"players.out", hasPlayersOutput },
+         std::pair { L"player.out", hasPlayerOutput } })
   {
-    lines.push_back(line);
-    const std::wstring trimmedLine = trim(line);
-    if (trimmedLine.rfind(L"TurnNumber:", 0) == 0)
-    {
-      foundTurn = parseNonNegativeNumber(trim(trimmedLine.substr(11)), playerTurn);
-    }
-  }
-  if (!foundTurn) return false;
-
-  currentTurn = (std::max)(playerTurn, playersTurn);
-
-  bool updateCurrentFaction = false;
-  for (std::wstring& currentLine : lines)
-  {
-    const std::wstring trimmedLine = trim(currentLine);
-    if (trimmedLine.rfind(L"TurnNumber:", 0) == 0)
-    {
-      const std::size_t valueStart = currentLine.find(L"TurnNumber:") + 11;
-      currentLine = currentLine.substr(0, valueStart) + L" " + std::to_wstring(currentTurn);
-      continue;
-    }
-
-    if (trimmedLine.rfind(L"Faction:", 0) == 0)
-    {
-      int factionNumber = 0;
-      updateCurrentFaction = parsePositiveNumber(trim(trimmedLine.substr(8)), factionNumber)
-        && hasOrderFile(folder, factionNumber, fileOperations);
-      continue;
-    }
-
-    if (updateCurrentFaction && trimmedLine.rfind(L"LastOrders:", 0) == 0)
-    {
-      int existingLastOrders = 0;
-      const bool hasExistingLastOrders = parseNonNegativeNumber(trim(trimmedLine.substr(11)), existingLastOrders);
-      const int updatedLastOrders = hasExistingLastOrders
-        ? (std::max)(existingLastOrders, currentTurn)
-        : currentTurn;
-      const std::size_t valueStart = currentLine.find(L"LastOrders:") + 11;
-      currentLine = currentLine.substr(0, valueStart) + L" " + std::to_wstring(updatedLastOrders);
-    }
+    if (!present) continue;
+    PlayerOutput file;
+    file.path = folder / name;
+    if (!fileOperations.readBinaryFile(file.path, file.content) || !readPlayerTurn(file.content, file.turn))
+      return false;
+    files.push_back(std::move(file));
   }
 
-  const std::filesystem::path temporaryFile = folder / L"player.in.tmp";
-  std::wostringstream output;
-  for (const std::wstring& outputLine : lines)
+  const int currentTurn = files.front().turn;
+  std::set<int> updatedFactions;
+  for (auto& file : files)
   {
-    output << outputLine << L'\n';
+    const bool isLegacy = file.path.filename() == L"player.out";
+    if (!updatePlayerOutput(file, currentTurn, factions, updatedFactions, isLegacy))
+      return false;
   }
-  if (!fileOperations.writeTextFile(temporaryFile, output.str())) return false;
-  if (!fileOperations.remove(playerFile)) return false;
-  return fileOperations.rename(temporaryFile, playerFile);
+  if (updatedFactions != factions) return false;
+
+  for (const auto& file : files)
+  {
+    if (file.updated == file.content) continue;
+    std::filesystem::path temporaryFile = file.path;
+    temporaryFile += L".tmp";
+    bool alreadyExists = false;
+    if (!fileOperations.exists(temporaryFile, alreadyExists) || alreadyExists) return false;
+    if (!fileOperations.writeBinaryFile(temporaryFile, file.updated))
+    {
+      fileOperations.remove(temporaryFile);
+      return false;
+    }
+    if (!fileOperations.rename(temporaryFile, file.path))
+    {
+      fileOperations.remove(temporaryFile);
+      return false;
+    }
+  }
+  return true;
 }
 
 int readCurrentTurn(const std::filesystem::path& folder,
@@ -212,6 +291,61 @@ int readCurrentTurn(const std::filesystem::path& folder,
 
 namespace LocalEngineRunUtils
 {
+LocalFolderStatus localFolderStatus(const std::filesystem::path& folder)
+{
+  return localFolderStatus(folder, LocalEngineFileOperations::native());
+}
+
+LocalFolderStatus localFolderStatus(const std::filesystem::path& folder,
+                                    LocalEngineFileOperations::IFileOperations& fileOperations)
+{
+  bool exists = false;
+  if (folder.empty() || !fileOperations.exists(folder, exists))
+  {
+    return LocalFolderStatus::Unavailable;
+  }
+  if (!exists)
+  {
+    return LocalFolderStatus::Missing;
+  }
+  bool isFolder = false;
+  if (!fileOperations.isDirectory(folder, isFolder) || !isFolder)
+  {
+    return LocalFolderStatus::Unavailable;
+  }
+  return LocalFolderStatus::Existing;
+}
+
+bool copyOrders(const std::filesystem::path& enginePath,
+                const std::filesystem::path& sourcePath,
+                int factionNumber,
+                std::filesystem::path& destination)
+{
+  return copyOrders(enginePath, sourcePath, factionNumber, destination, LocalEngineFileOperations::native());
+}
+
+bool copyOrders(const std::filesystem::path& enginePath,
+                const std::filesystem::path& sourcePath,
+                int factionNumber,
+                std::filesystem::path& destination,
+                LocalEngineFileOperations::IFileOperations& fileOperations)
+{
+  const std::filesystem::path folder = enginePath.parent_path();
+  bool isFolder = false;
+  if (enginePath.empty() || folder.empty() || factionNumber <= 0 ||
+      !fileOperations.isDirectory(folder, isFolder) || !isFolder)
+  {
+    return false;
+  }
+  const auto target = folder / (L"orders." + std::to_wstring(factionNumber));
+  if (!fileOperations.copyFile(sourcePath, target))
+  {
+    return false;
+  }
+  destination = target;
+  return true;
+}
+
 RunStatus prepareRun(const std::filesystem::path& enginePath)
 {
   return prepareRun(enginePath, LocalEngineFileOperations::native());
@@ -227,6 +361,16 @@ RunStatus prepareRun(const std::filesystem::path& enginePath,
     return RunStatus::EngineFolderError;
   }
 
+  std::vector<LocalEngineFileOperations::DirectoryEntry> entries;
+  if (!fileOperations.listDirectory(folder, entries))
+  {
+    return RunStatus::PreparationError;
+  }
+  if (!updatePlayerOrderTurns(folder, entries, fileOperations))
+  {
+    return RunStatus::PlayerStateError;
+  }
+
   if (!removeMatchingFiles(folder, [](const std::filesystem::path& path)
   {
     return path.extension() == L".in";
@@ -235,7 +379,7 @@ RunStatus prepareRun(const std::filesystem::path& enginePath,
     return RunStatus::PreparationError;
   }
 
-  std::vector<LocalEngineFileOperations::DirectoryEntry> entries;
+  entries.clear();
   if (!fileOperations.listDirectory(folder, entries))
   {
     return RunStatus::PreparationError;
@@ -247,11 +391,6 @@ RunStatus prepareRun(const std::filesystem::path& enginePath,
     std::filesystem::path destination = entry.path;
     destination.replace_extension(L".in");
     if (!fileOperations.rename(entry.path, destination)) return RunStatus::PreparationError;
-  }
-
-  if (!updatePlayerOrderTurns(folder, fileOperations))
-  {
-    return RunStatus::PreparationError;
   }
 
   if (!removeMatchingFiles(folder, [](const std::filesystem::path& path)

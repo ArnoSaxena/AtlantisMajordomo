@@ -47,16 +47,14 @@ set(COMMON_SOURCES
   src/Function/AppDataUtils.cpp
   src/Function/BattleFormattingUtils.cpp
   src/Function/CommandSimulationService.cpp
-  src/Function/CoordinateFormattingUtils.cpp
-  src/Function/CoordinateUtils.cpp
-  src/Function/MapRegionDetailsUtils.cpp
+  src/Function/RegionDetailsUtils.cpp
   src/Function/FactionAttitudeUtils.cpp
-  src/Function/HexDirectionUtils.cpp
   src/Function/JsonUtils.cpp
   src/Function/MonthUtils.cpp
-  src/Function/MapNavigationUtils.cpp
+  src/Function/UnitSearchUtils.cpp
   src/Function/ItemOrderingUtils.cpp
     src/Function/LocalEngineFactionUtils.cpp
+    src/Function/LocalEngineFileOperations.cpp
     src/Function/LocalEngineRunUtils.cpp
     src/Function/LocalEngineSettingsUtils.cpp
   src/Function/OrderBusinessLogic.cpp
@@ -64,7 +62,6 @@ set(COMMON_SOURCES
   src/Function/OrderItemTokenUtils.cpp
   src/Function/OrderParsingUtils.cpp
   src/Function/OrderWarningService.cpp
-  src/Function/ReadOnlyPopupService.cpp
   src/Function/SkillFormattingUtils.cpp
   src/Function/StartupAutoLoadUtils.cpp
   src/Function/StringUtils.cpp
@@ -74,6 +71,7 @@ set(COMMON_SOURCES
   src/Function/MainFactionExportUtils.cpp
   src/Function/UnitCapacityUtils.cpp
   src/Function/UnitsListSortUtils.cpp
+  src/GUI/Common/UiProfilePolicy.cpp
 )
 
 # ---------------------------------------------------------------------------
@@ -81,38 +79,38 @@ set(COMMON_SOURCES
 # ---------------------------------------------------------------------------
 if(WIN32)
 
-  set(GUI_SOURCES
-    src/GUI/AtlantisMajordomo.rc
-    src/GUI/UiSizeProfile.cpp
-    src/GUI/UiScaleManagerWin.cpp
-    src/GUI/MainWindowWin.cpp
-    src/GUI/LocalEngineTabContent.cpp
-    src/GUI/TradeTaxTabContent.cpp
-    src/GUI/EventsTabContent.cpp
-    src/GUI/WinGuiUtils.cpp
-    src/GUI/WinSizingUtils.cpp
-    src/GUI/ReportsTabContent.cpp
-    src/GUI/MapTabContent.cpp
-    src/GUI/MapTabContent_Layout.cpp
-    src/GUI/MapTabContent_MapCanvas.cpp
-    src/GUI/MapTabContent_UnitDetails.cpp
-    src/GUI/MapTabContent_Orders.cpp
-    src/GUI/MapTabContent_OrderChecks.cpp
-    src/GUI/MapTabContent_RegionDetails.cpp
-    src/GUI/MapTabContent_Navigation.cpp
-    src/GUI/MapTabContent_Events.cpp
-    src/GUI/OrdersEditorUtils.cpp
-    src/GUI/ItemsTabContent.cpp
-    src/GUI/SkillsTabContent.cpp
-    src/GUI/FactionsTabContent.cpp
-    src/GUI/BattlesTabContent.cpp
-    src/GUI/WinTabView.cpp
-    src/GUI/SettingsDialog.cpp
+  set(GUI_WIN32_SOURCES
+    src/GUI/Win32/AtlantisMajordomo.rc
+    src/GUI/Win32/UiSizeProfile.cpp
+    src/GUI/Win32/UiScaleManagerWin.cpp
+    src/GUI/Win32/MainWindowWin.cpp
+    src/GUI/Win32/LocalEngineTabContent.cpp
+    src/GUI/Win32/TradeTaxTabContent.cpp
+    src/GUI/Win32/EventsTabContent.cpp
+    src/GUI/Win32/WinGuiUtils.cpp
+    src/GUI/Win32/WinSizingUtils.cpp
+    src/GUI/Win32/ReportsTabContent.cpp
+    src/GUI/Win32/MapTabContent.cpp
+    src/GUI/Win32/MapTabContent_Layout.cpp
+    src/GUI/Win32/MapTabContent_MapCanvas.cpp
+    src/GUI/Win32/MapTabContent_UnitDetails.cpp
+    src/GUI/Win32/MapTabContent_Orders.cpp
+    src/GUI/Win32/MapTabContent_OrderChecks.cpp
+    src/GUI/Win32/MapTabContent_RegionDetails.cpp
+    src/GUI/Win32/MapTabContent_Navigation.cpp
+    src/GUI/Win32/MapTabContent_Events.cpp
+    src/GUI/Win32/OrdersEditorUtils.cpp
+    src/GUI/Win32/ItemsTabContent.cpp
+    src/GUI/Win32/SkillsTabContent.cpp
+    src/GUI/Win32/FactionsTabContent.cpp
+    src/GUI/Win32/BattlesTabContent.cpp
+    src/GUI/Win32/WinTabView.cpp
+    src/GUI/Win32/SettingsDialog.cpp
   )
 
   add_executable(AtlantisMajordomo WIN32
     ${COMMON_SOURCES}
-    ${GUI_SOURCES}
+    ${GUI_WIN32_SOURCES}
   )
 
   target_link_libraries(AtlantisMajordomo PRIVATE comctl32)
@@ -130,7 +128,7 @@ if(WIN32)
   )
 
 # ---------------------------------------------------------------------------
-# Linux build  (Qt6)
+# Qt build (UNIX)
 # ---------------------------------------------------------------------------
 elseif(UNIX)
 
@@ -139,43 +137,43 @@ elseif(UNIX)
   set(CMAKE_AUTOMOC ON)
   set(CMAKE_AUTORCC ON)
 
-  set(GUI_SOURCES
-    src/GUI/Linux/AtlantisMajordomo.qrc
-    src/GUI/Linux/MainWindowQt.cpp
-    src/GUI/Linux/LocalEngineTabContentQt.cpp
-    src/GUI/Linux/ReportsTabContentQt.cpp
-    src/GUI/Linux/EventsTabContentQt.cpp
-    src/GUI/Linux/BattlesTabContentQt.cpp
-    src/GUI/Linux/TradeTaxTabContentQt.cpp
-    src/GUI/Linux/FactionsTabContentQt.cpp
-    src/GUI/Linux/ItemsTabContentQt.cpp
-    src/GUI/Linux/SkillsTabContentQt.cpp
-    src/GUI/Linux/SettingsDialogQt.cpp
-    src/GUI/Linux/MapTabContentQt_Layout.cpp
-    src/GUI/Linux/MapTabContentQt_UnitDetails.cpp
-    src/GUI/Linux/MapTabContentQt_Orders.cpp
-    src/GUI/Linux/MapTabContentQt_OrderChecks.cpp
-    src/GUI/Linux/MapTabContentQt_RegionDetails.cpp
-    src/GUI/Linux/MapTabContentQt_Navigation.cpp
-    src/GUI/Linux/MapTabContentQt_Events.cpp
-    src/GUI/Linux/MapTabContentQt_MapCanvas.cpp
-    include/GUI/MainWindowQt.hpp
-    include/GUI/LocalEngineTabContentQt.hpp
-    include/GUI/ReportsTabContentQt.hpp
-    include/GUI/EventsTabContentQt.hpp
-    include/GUI/BattlesTabContentQt.hpp
-    include/GUI/TradeTaxTabContentQt.hpp
-    include/GUI/FactionsTabContentQt.hpp
-    include/GUI/ItemsTabContentQt.hpp
-    include/GUI/SkillsTabContentQt.hpp
-    include/GUI/SettingsDialogQt.hpp
-    include/GUI/MapTabContentQt.hpp
-    include/GUI/MapCanvasWidget.hpp
+  set(GUI_QT_SOURCES
+    src/GUI/Qt/AtlantisMajordomo.qrc
+    src/GUI/Qt/MainWindowQt.cpp
+    src/GUI/Qt/LocalEngineTabContentQt.cpp
+    src/GUI/Qt/ReportsTabContentQt.cpp
+    src/GUI/Qt/EventsTabContentQt.cpp
+    src/GUI/Qt/BattlesTabContentQt.cpp
+    src/GUI/Qt/TradeTaxTabContentQt.cpp
+    src/GUI/Qt/FactionsTabContentQt.cpp
+    src/GUI/Qt/ItemsTabContentQt.cpp
+    src/GUI/Qt/SkillsTabContentQt.cpp
+    src/GUI/Qt/SettingsDialogQt.cpp
+    src/GUI/Qt/MapTabContentQt_Layout.cpp
+    src/GUI/Qt/MapTabContentQt_UnitDetails.cpp
+    src/GUI/Qt/MapTabContentQt_Orders.cpp
+    src/GUI/Qt/MapTabContentQt_OrderChecks.cpp
+    src/GUI/Qt/MapTabContentQt_RegionDetails.cpp
+    src/GUI/Qt/MapTabContentQt_Navigation.cpp
+    src/GUI/Qt/MapTabContentQt_Events.cpp
+    src/GUI/Qt/MapTabContentQt_MapCanvas.cpp
+    include/GUI/Qt/MainWindowQt.hpp
+    include/GUI/Qt/LocalEngineTabContentQt.hpp
+    include/GUI/Qt/ReportsTabContentQt.hpp
+    include/GUI/Qt/EventsTabContentQt.hpp
+    include/GUI/Qt/BattlesTabContentQt.hpp
+    include/GUI/Qt/TradeTaxTabContentQt.hpp
+    include/GUI/Qt/FactionsTabContentQt.hpp
+    include/GUI/Qt/ItemsTabContentQt.hpp
+    include/GUI/Qt/SkillsTabContentQt.hpp
+    include/GUI/Qt/SettingsDialogQt.hpp
+    include/GUI/Qt/MapTabContentQt.hpp
+    include/GUI/Qt/MapCanvasWidget.hpp
   )
 
   add_executable(AtlantisMajordomo
     ${COMMON_SOURCES}
-    ${GUI_SOURCES}
+    ${GUI_QT_SOURCES}
   )
 
   target_link_libraries(AtlantisMajordomo PRIVATE Qt6::Widgets)
@@ -226,6 +224,9 @@ if(ATLANTIS_BUILD_TESTS)
   set(TEST_COMMON_SOURCES ${COMMON_SOURCES})
   list(REMOVE_ITEM TEST_COMMON_SOURCES src/Main.cpp)
   add_executable(AtlantisMajordomoTests
+    tests/GUI/MapLayoutPolicyTests.cpp
+    tests/GUI/UnitFlagDisplayPolicyTests.cpp
+    tests/GUI/UiProfilePolicyTests.cpp
     tests/Data/AppDataTests.cpp
     tests/Data/BattleRepositoryTests.cpp
     tests/Data/BattleTests.cpp
@@ -249,6 +250,7 @@ if(ATLANTIS_BUILD_TESTS)
     tests/Data/StructInfoRepositoryTests.cpp
     tests/Data/StructureTests.cpp
     tests/Data/StructureRepositoryTests.cpp
+    tests/Data/UnitFlagsTests.cpp
     tests/Data/UnitTests.cpp
     tests/Data/UnitRepositoryTests.cpp
     tests/Data/UnitNewTests.cpp
@@ -256,9 +258,27 @@ if(ATLANTIS_BUILD_TESTS)
     tests/Function/AppDataUtilsTests.cpp
     tests/Function/BattleFormattingUtilsTests.cpp
     tests/Function/CommandSimulationServiceTests.cpp
-    tests/Function/CoordinateFormattingUtilsTests.cpp
+    tests/Function/MapUtilsTests.cpp
+    tests/Function/FactionAttitudeUtilsTests.cpp
+    tests/Function/ItemOrderingUtilsTests.cpp
+    tests/Function/JsonUtilsTests.cpp
+    tests/Function/LocalEngineUtilsTests.cpp
+    tests/Function/MainFactionExportUtilsTests.cpp
     tests/Function/MonthUtilsTests.cpp
+    tests/Function/OrderBusinessLogicTests.cpp
+    tests/Function/OrderChecksUtilsTests.cpp
+    tests/Function/OrderItemTokenUtilsTests.cpp
     tests/Function/OrderParsingUtilsTests.cpp
+    tests/Function/OrderWarningServiceTests.cpp
+    tests/Function/RegionDetailsUtilsTests.cpp
+    tests/Function/SkillFormattingUtilsTests.cpp
+    tests/Function/StartupAutoLoadUtilsTests.cpp
+    tests/Function/StringUtilsTests.cpp
+    tests/Function/TabRefreshUtilsTests.cpp
+    tests/Function/TradeTaxUtilsTests.cpp
+    tests/Function/UnitCapacityUtilsTests.cpp
+    tests/Function/UnitSearchUtilsTests.cpp
+    tests/Function/UnitsListSortUtilsTests.cpp
     ${TEST_COMMON_SOURCES}
   )
   set_target_properties(AtlantisMajordomoTests PROPERTIES AUTOMOC OFF AUTORCC OFF)

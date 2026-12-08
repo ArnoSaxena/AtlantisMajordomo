@@ -124,7 +124,7 @@ void MapTabContent::resize(const RECT& displayRect)
   
   const int labelHeight = WinSizingUtils::scalePx(16, uiMetrics);
   const int dateLabelHeight = WinSizingUtils::scalePx(20, uiMetrics);
-  const int hoverLabelHeight = WinSizingUtils::scalePx(20, uiMetrics);
+  const int hoverLabelHeight = WinSizingUtils::scalePx(40, uiMetrics);
   const int headerLineGap = 2;
   const int dateDetailsGap = WinSizingUtils::scalePx(6, uiMetrics);
   const int listMinHeight = WinSizingUtils::scalePx(60, uiMetrics);

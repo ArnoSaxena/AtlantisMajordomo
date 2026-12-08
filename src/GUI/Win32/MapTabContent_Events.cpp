@@ -35,8 +35,10 @@
 #include "Data/RegionRepository.hpp"
 #include "Data/Skill.hpp"
 #include "Data/Structure.hpp"
+#include "Data/UnitNew.hpp"
 #include "GUI/Win32/ControlIds.hpp"
 #include "GUI/Win32/OrdersEditorUtils.hpp"
+#include "GUI/Win32/ResourceIds.hpp"
 #include "Function/AppDataUtils.hpp"
 #include "Function/CommandSimulationService.hpp"
 #include "Function/MapUtils.hpp"
@@ -64,6 +66,38 @@ using OrderParsingUtils::tryExtractOrderKeywordUpper;
 
 namespace
 {
+INT_PTR CALLBACK renameUnitDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam)
+{
+  if (message == WM_INITDIALOG)
+  {
+    auto* name = reinterpret_cast<std::wstring*>(lParam);
+    SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(name));
+    SetDlgItemTextW(dialog, IDC_RENAME_UNIT_NAME, name->c_str());
+    SendDlgItemMessageW(dialog, IDC_RENAME_UNIT_NAME, EM_SETSEL, 0, -1);
+    SetFocus(GetDlgItem(dialog, IDC_RENAME_UNIT_NAME));
+    return FALSE;
+  }
+  if (message == WM_COMMAND && LOWORD(wParam) == IDOK)
+  {
+    auto* name = reinterpret_cast<std::wstring*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    const std::wstring enteredName = WinGuiUtils::getWindowText(GetDlgItem(dialog, IDC_RENAME_UNIT_NAME));
+    if (StringUtils::trimWhitespace(enteredName).empty())
+    {
+      MessageBoxW(dialog, L"Enter a unit name.", L"Rename unit", MB_OK | MB_ICONERROR);
+      return TRUE;
+    }
+    *name = enteredName;
+    EndDialog(dialog, IDOK);
+    return TRUE;
+  }
+  if ((message == WM_COMMAND && LOWORD(wParam) == IDCANCEL) || message == WM_CLOSE)
+  {
+    EndDialog(dialog, IDCANCEL);
+    return TRUE;
+  }
+  return FALSE;
+}
+
 struct UnitsListRowSnapshot
 {
   std::vector<std::wstring> columns;
@@ -264,6 +298,11 @@ bool MapTabContent::handleNotify(const NMHDR* hdr)
   {
     handleUnitSkillsContextMenuNotify();
     return true;
+  }
+
+  if (hdr->hwndFrom == unitsList_ && hdr->code == NM_RCLICK)
+  {
+    return handleUnitsListContextMenuNotify();
   }
 
   if (hdr->hwndFrom == unitWarningsList_ && hdr->code == NM_RCLICK)
@@ -511,10 +550,18 @@ bool MapTabContent::handleNotify(const NMHDR* hdr)
 
       const int unitNumber = static_cast<int>(rowItem.lParam);
       const Unit* unit = appData_ ? appData_->unitRepository().findByNumber(unitNumber) : nullptr;
+      const UnitNew* unitNew = appData_ && unitNumber < 0
+        ? appData_->unitNewRepository().findByNumberAndCoordinates(
+            -unitNumber, selectedRegionX_, selectedRegionY_, selectedZ_)
+        : nullptr;
+      const bool guarding = unit ? unit->getFlagsAfterOrders().guard
+                                 : unitNew && unitNew->getFlagsAfterOrders().guard;
 
       // Highlight unit number and name cells with light green for on-guard units
-      if ((customDraw->iSubItem == kUnitNumberSubItem || customDraw->iSubItem == kUnitNameSubItem) && unit && unit->isOnGuard())
+      if ((customDraw->iSubItem == kUnitNumberSubItem || customDraw->iSubItem == kUnitNameSubItem) && guarding)
       {
+        // Keep the selection background from hiding the guard highlight.
+        customDraw->nmcd.uItemState &= ~CDIS_SELECTED;
         customDraw->clrTextBk = RGB(144, 238, 144);  // Light green
         if (hasFactionRowTextColor)
         {
@@ -688,6 +735,85 @@ bool MapTabContent::handleNotify(const NMHDR* hdr)
   }
 
   return false;
+}
+
+bool MapTabContent::handleUnitsListContextMenuNotify()
+{
+  if (!appData_ || !unitsList_)
+  {
+    return true;
+  }
+  const DWORD messagePos = GetMessagePos();
+  POINT screenPoint { GET_X_LPARAM(messagePos), GET_Y_LPARAM(messagePos) };
+  LVHITTESTINFO hit {};
+  hit.pt = screenPoint;
+  ScreenToClient(unitsList_, &hit.pt);
+  const int row = ListView_SubItemHitTest(unitsList_, &hit);
+  if (row < 0 || hit.iSubItem != 1)
+  {
+    return true;
+  }
+  LVITEMW item {};
+  item.mask = LVIF_PARAM;
+  item.iItem = row;
+  if (!ListView_GetItem(unitsList_, &item) || item.lParam == 0)
+  {
+    return true;
+  }
+  const int rowUnit = static_cast<int>(item.lParam);
+  const int formNumber = rowUnit < 0 ? -rowUnit : 0;
+  const UnitNew* newUnit = formNumber
+    ? appData_->unitNewRepository().findByNumberAndCoordinates(
+        formNumber, selectedRegionX_, selectedRegionY_, selectedZ_)
+    : nullptr;
+  const int originNumber = formNumber ? (newUnit ? newUnit->getOriginUnit() : 0) : rowUnit;
+  const Unit* origin = appData_->unitRepository().findByNumber(originNumber);
+  if (!origin)
+  {
+    return true;
+  }
+  std::wstring name = newUnit ? newUnit->getUnitNameAfterOrders() : origin->getUnitNameAfterOrders();
+  HMENU menu = CreatePopupMenu();
+  if (!menu)
+  {
+    MessageBoxW(unitsList_, L"Could not open the unit menu.", L"Rename unit", MB_OK | MB_ICONERROR);
+    return true;
+  }
+  constexpr UINT renameCommand = 1;
+  AppendMenuW(menu, MF_STRING | (canEditOrdersForUnit(origin) ? MF_ENABLED : MF_GRAYED),
+              renameCommand, L"Rename");
+  const UINT selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                        screenPoint.x, screenPoint.y, 0, unitsList_, nullptr);
+  DestroyMenu(menu);
+  if (selected != renameCommand)
+  {
+    return true;
+  }
+  const INT_PTR result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_RENAME_UNIT),
+                                        GetAncestor(unitsList_, GA_ROOT), renameUnitDialogProc,
+                                        reinterpret_cast<LPARAM>(&name));
+  if (result == -1)
+  {
+    MessageBoxW(unitsList_, L"Could not open the rename dialog.", L"Rename unit", MB_OK | MB_ICONERROR);
+    return true;
+  }
+  if (result != IDOK)
+  {
+    return true;
+  }
+  if (!OrderBusinessLogic::addUnitRenameOrder(*appData_, originNumber, formNumber, name))
+  {
+    MessageBoxW(unitsList_, L"Could not add the rename order. Check that the unit's FORM blocks are complete.",
+                L"Rename unit", MB_OK | MB_ICONERROR);
+    return true;
+  }
+  populateUnitsForSelectedRegion();
+  updateWarningsSummaryLabel();
+  if (ordersChangedCallback_)
+  {
+    ordersChangedCallback_();
+  }
+  return true;
 }
 
 bool MapTabContent::handleUnitSkillsContextMenuNotify()
@@ -1102,7 +1228,19 @@ bool MapTabContent::handleUnitsListHeaderDoubleClickNotify(int forcedColumnIndex
 
 bool MapTabContent::handleDrawItem(const DRAWITEMSTRUCT* drawItem)
 {
-  if (!drawItem || drawItem->CtlID != static_cast<UINT>(kUnitCapacitiesLabelControlId) ||
+  if (!drawItem)
+  {
+    return false;
+  }
+
+  if (drawItem->CtlID == static_cast<UINT>(kUnitFlagsLabelControlId) &&
+      drawItem->hwndItem == unitFlagsLabel_)
+  {
+    drawUnitFlagsLabel(*drawItem);
+    return true;
+  }
+
+  if (drawItem->CtlID != static_cast<UINT>(kUnitCapacitiesLabelControlId) ||
       drawItem->hwndItem != unitCapacitiesLabel_)
   {
     return false;

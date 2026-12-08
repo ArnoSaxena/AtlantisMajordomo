@@ -111,9 +111,10 @@ private:
   std::atomic<bool> processActive_ { false };
   int inputLineStart_ { 0 };
   bool runPending_ { false };
+  bool loadingSettings_ { false };
   int currentTurn_ { 0 };
 
-  void prepareLocal();
+  bool prepareLocal();
   void updateControls();
   void browseEnginePath();
   void browseOrdersPath();

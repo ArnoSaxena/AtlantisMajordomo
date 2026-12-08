@@ -75,6 +75,21 @@ public:
     return !error;
   }
 
+  bool copyFile(const std::filesystem::path& source, const std::filesystem::path& destination) override
+  {
+    std::error_code error;
+    const bool destinationExists = std::filesystem::exists(destination, error);
+    if (error) return false;
+    if (destinationExists)
+    {
+      const bool sameFile = std::filesystem::equivalent(source, destination, error);
+      if (error) return false;
+      if (sameFile) return std::filesystem::is_regular_file(source, error) && !error;
+    }
+    return std::filesystem::copy_file(source, destination,
+                                      std::filesystem::copy_options::overwrite_existing, error) && !error;
+  }
+
   bool createDirectories(const std::filesystem::path& path) override
   {
     std::error_code error;

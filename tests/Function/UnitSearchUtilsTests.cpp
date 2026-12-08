@@ -61,11 +61,10 @@ public:
   {
     auto unit = std::make_unique<Unit>(
       unitNumber, L"Test Unit", 42, 0, x, y, z,
-      std::vector<std::wstring>{},
       std::map<std::wstring, int>{},
       0, 0, 0, 0, 0,
       std::map<std::wstring, int>{},
-      6, 10, false);
+      6, 10);
     Unit& result = *unit;
     units.push_back(std::move(unit));
     return result;
@@ -94,7 +93,7 @@ public:
   {
     auto unit = std::make_unique<UnitNew>(
       unitNumber, L"Test New Unit", 0, x, y, z,
-      std::vector<std::wstring>{},
+      UnitFlags{},
       std::map<std::wstring, int>{},
       0, 0, 0, 0, 0,
       std::map<std::wstring, int>{},

@@ -32,6 +32,7 @@
 #include "Data/Report.hpp"
 #include "Data/Skill.hpp"
 #include "Data/Unit.hpp"
+#include "Data/UnitNew.hpp"
 #include "Function/OrderBusinessLogic.hpp"
 #include "GUI/Common/ReadOnlyPopupService.hpp"
 #include "Function/StringUtils.hpp"
@@ -41,12 +42,14 @@
 
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QInputDialog>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QScreen>
 #include <QTextCursor>
+#include <QTableWidget>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -382,6 +385,70 @@ void MapTabContentQt::onZSelectionRequested(QPoint screenPos)
         refresh();
         updateRegionDetailsView(nullptr);
         clearSelectedUnitDetails();
+        return;
+    }
+}
+
+void MapTabContentQt::onUnitsListContextMenuRequested(const QPoint& pos)
+{
+    if (!appData_ || !unitsList_)
+    {
+        return;
+    }
+    QTableWidgetItem* item = unitsList_->itemAt(pos);
+    if (!item || item->column() != 1)
+    {
+        return;
+    }
+    const QTableWidgetItem* numberItem = unitsList_->item(item->row(), 0);
+    const int rowUnit = numberItem ? numberItem->data(Qt::UserRole).toInt() : 0;
+    if (rowUnit == 0)
+    {
+        return;
+    }
+    const int formNumber = rowUnit < 0 ? -rowUnit : 0;
+    const UnitNew* newUnit = formNumber
+        ? appData_->unitNewRepository().findByNumberAndCoordinates(
+              formNumber, selectedRegionX_, selectedRegionY_, selectedZ_)
+        : nullptr;
+    const int originNumber = formNumber ? (newUnit ? newUnit->getOriginUnit() : 0) : rowUnit;
+    const Unit* origin = appData_->unitRepository().findByNumber(originNumber);
+    if (!origin)
+    {
+        return;
+    }
+    const QString currentName = item->text();
+    QMenu menu(unitsList_);
+    QAction* renameAction = menu.addAction("Rename");
+    renameAction->setEnabled(canEditOrdersForUnit(origin));
+    if (menu.exec(unitsList_->viewport()->mapToGlobal(pos)) != renameAction)
+    {
+        return;
+    }
+
+    QInputDialog dialog(this);
+    dialog.setWindowTitle("Rename unit");
+    dialog.setLabelText("Unit name:");
+    dialog.setTextValue(currentName);
+    dialog.setOkButtonText("Rename");
+    dialog.setCancelButtonText("Cancel");
+    while (dialog.exec() == QDialog::Accepted)
+    {
+        const std::wstring name = dialog.textValue().toStdWString();
+        if (StringUtils::trimWhitespace(name).empty())
+        {
+            QMessageBox::critical(this, "Rename unit", "Enter a unit name.");
+            continue;
+        }
+        if (!OrderBusinessLogic::addUnitRenameOrder(*appData_, originNumber, formNumber, name))
+        {
+            QMessageBox::critical(this, "Rename unit",
+                "Could not add the rename order. Check that the unit's FORM blocks are complete.");
+            return;
+        }
+        populateUnitsForSelectedRegion();
+        updateWarningsSummaryLabel();
+        emit ordersChanged();
         return;
     }
 }

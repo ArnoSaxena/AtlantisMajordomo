@@ -26,6 +26,118 @@ TEST_CASE_METHOD(ReportFixture, "Report starts empty", "[Report]")
   CHECK(report.getLines().empty());
 }
 
+TEST_CASE("Report unit flags default to the reported off states", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(L"leader [LEAD]. Weight: 1.", false);
+
+  CHECK_FALSE(flags.avoid);
+  CHECK_FALSE(flags.behind);
+  CHECK_FALSE(flags.guard);
+  CHECK_FALSE(flags.hold);
+  CHECK_FALSE(flags.noaid);
+  CHECK_FALSE(flags.nocross);
+  CHECK_FALSE(flags.share);
+  CHECK(flags.reveal == UnitFlags::Reveal::NoArgument);
+  CHECK(flags.consume == UnitFlags::Consume::NoArgument);
+  CHECK(flags.spoils == UnitFlags::Spoils::All);
+}
+
+TEST_CASE("Report unit flags recognize boolean phrases", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(
+    L"avoiding, behind, holding, receiving no aid, won't cross water, sharing, leader [LEAD].", true);
+
+  CHECK(flags.avoid);
+  CHECK(flags.behind);
+  CHECK(flags.guard);
+  CHECK(flags.hold);
+  CHECK(flags.noaid);
+  CHECK(flags.nocross);
+  CHECK(flags.share);
+}
+
+TEST_CASE("Report retains guard status for other factions' units", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(L"behind, leader [LEAD].", true, false);
+
+  CHECK(flags.guard);
+  CHECK(flags.reveal == UnitFlags::Reveal::Unset);
+}
+
+TEST_CASE("Report unit flags recognize unit reveal and consumption", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(
+    L"revealing unit, consuming unit's food, leader [LEAD].", false);
+
+  CHECK(flags.reveal == UnitFlags::Reveal::Unit);
+  CHECK(flags.consume == UnitFlags::Consume::Unit);
+}
+
+TEST_CASE("Report unit flags recognize faction reveal and consumption", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(
+    L"revealing faction, consuming faction's food, leader [LEAD].", false);
+
+  CHECK(flags.reveal == UnitFlags::Reveal::Faction);
+  CHECK(flags.consume == UnitFlags::Consume::Faction);
+}
+
+TEST_CASE("Report unit flags recognize weightless spoils", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(L"weightless battle spoils, leader [LEAD].", false);
+  CHECK(flags.spoils == UnitFlags::Spoils::None);
+}
+
+TEST_CASE("Report unit flags recognize walking spoils", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(L"walking battle spoils, leader [LEAD].", false);
+  CHECK(flags.spoils == UnitFlags::Spoils::Walk);
+}
+
+TEST_CASE("Report unit flags recognize riding spoils", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(L"riding battle spoils, leader [LEAD].", false);
+  CHECK(flags.spoils == UnitFlags::Spoils::Ride);
+}
+
+TEST_CASE("Report unit flags recognize flying spoils", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(L"flying battle spoils, leader [LEAD].", false);
+  CHECK(flags.spoils == UnitFlags::Spoils::Fly);
+}
+
+TEST_CASE("Report unit flags recognize swimming spoils", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(L"swimming battle spoils, leader [LEAD].", false);
+  CHECK(flags.spoils == UnitFlags::Spoils::Swim);
+}
+
+TEST_CASE("Report unit flags recognize sailing spoils", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(L"sailing battle spoils, leader [LEAD].", false);
+  CHECK(flags.spoils == UnitFlags::Spoils::Sail);
+}
+
+TEST_CASE("Report unit flags ignore item names and later description text", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(
+    L"behind [ITEM], sharing, receiving no aid. Weight: 1; holding", false);
+
+  CHECK_FALSE(flags.behind);
+  CHECK_FALSE(flags.share);
+  CHECK_FALSE(flags.noaid);
+  CHECK_FALSE(flags.hold);
+}
+
+TEST_CASE("Report unit flags require complete phrases", "[Report][UnitFlags]")
+{
+  const UnitFlags flags = Report::parseUnitFlags(
+    L"not behind, not sharing, leader [LEAD].", false);
+
+  CHECK_FALSE(flags.behind);
+  CHECK_FALSE(flags.share);
+}
+
 TEST_CASE_METHOD(ReportFixture, "Report can set month", "[Report]")
 {
   report.setMonth(6);

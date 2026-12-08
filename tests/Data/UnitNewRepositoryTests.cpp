@@ -25,7 +25,7 @@
 struct UnitNewRepositoryFixture
 {
   UnitNewRepository repository;
-  std::vector<std::wstring> emptyFlags;
+  UnitFlags emptyFlags;
   std::map<std::wstring, int> emptyItems;
   std::map<std::wstring, int> emptySkills;
   int weight = 100;
@@ -46,6 +46,36 @@ TEST_CASE_METHOD(UnitNewRepositoryFixture, "UnitNewRepository add creates unit",
                                weight, capWalk, capRide, capFly, capSwim, emptySkills, 1, 1, 1001);
   CHECK(result);
   CHECK(repository.size() == 1);
+}
+
+TEST_CASE_METHOD(UnitNewRepositoryFixture, "Formed units inherit all origin flags", "[UnitNewRepository][UnitFlags]")
+{
+  UnitFlags parentFlags;
+  parentFlags.avoid = true;
+  parentFlags.guard = true;
+  parentFlags.behind = true;
+  parentFlags.hold = true;
+  parentFlags.noaid = true;
+  parentFlags.nocross = true;
+  parentFlags.share = true;
+  parentFlags.reveal = UnitFlags::Reveal::Faction;
+  parentFlags.spoils = UnitFlags::Spoils::Fly;
+  parentFlags.consume = UnitFlags::Consume::Unit;
+  REQUIRE(repository.add(1000, L"New Fighters", 5, 10, 20, 1, parentFlags, emptyItems,
+                         weight, capWalk, capRide, capFly, capSwim, emptySkills, 1, 1, 1001));
+  const UnitNew* unit = repository.findByNumberAndCoordinates(1000, 10, 20, 1);
+  REQUIRE(unit != nullptr);
+  CHECK(unit->getFlags().avoid);
+  CHECK(unit->getFlags().guard);
+  CHECK(unit->getFlags().behind);
+  CHECK(unit->getFlags().hold);
+  CHECK(unit->getFlags().noaid);
+  CHECK(unit->getFlags().nocross);
+  CHECK(unit->getFlags().share);
+  CHECK(unit->getFlags().reveal == UnitFlags::Reveal::Faction);
+  CHECK(unit->getFlags().spoils == UnitFlags::Spoils::Fly);
+  CHECK(unit->getFlags().consume == UnitFlags::Consume::Unit);
+  CHECK(unit->getFlagsAfterOrders().guard);
 }
 
 TEST_CASE_METHOD(UnitNewRepositoryFixture, "UnitNewRepository findByNumberAndCoordinates returns unit", "[UnitNewRepository]")

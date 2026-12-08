@@ -27,6 +27,7 @@
 #endif
 
 #include <array>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -139,6 +140,18 @@ std::wstring normalizeHexDirection(const std::wstring& direction);
  */
 std::vector<std::pair<int, int>> calculateMovePathCoordinates(int startX, int startY, const std::vector<std::wstring>& directions);
 
+struct UnitMovePath
+{
+  std::vector<std::pair<int, int>> coordinates;
+  bool isSail { false };
+};
+
+// A zero new-unit number selects the origin unit's orders; a positive number selects its FORM block.
+UnitMovePath calculateUnitMovePath(const std::vector<std::wstring>& originOrders,
+                                   int newUnitNumber,
+                                   int startX,
+                                   int startY);
+
 /**
  * @brief Wraps an x-coordinate to the valid map range using modulo arithmetic.
  *
@@ -148,6 +161,32 @@ std::vector<std::pair<int, int>> calculateMovePathCoordinates(int startX, int st
  * @return The wrapped x coordinate within [minX, maxX].
  */
 int wrapMapXCoordinate(int xCoordinate, int minX, int maxX);
+
+struct HorizontalWrap
+{
+  int minX;
+  int maxX;
+};
+
+std::optional<HorizontalWrap> findHorizontalWrap(int regionX, int regionY,
+                                                  const std::wstring& regionReport);
+
+std::vector<int> wrappedVisualColumns(int regionX, int mapMinX, int mapMaxX,
+                                      int leftPadding, int rightPadding,
+                                      const std::optional<HorizontalWrap>& wrap);
+
+struct MapVisualCoordinate
+{
+  int regionX;
+  int regionY;
+  int displayX;
+};
+
+std::vector<std::pair<std::size_t, std::size_t>> findMovePathVisualSegments(
+  const std::vector<MapVisualCoordinate>& visuals,
+  const std::pair<int, int>& start,
+  const std::pair<int, int>& end,
+  const std::optional<HorizontalWrap>& wrap);
 
 /**
  * @brief Extracts the road direction from a structure's type.

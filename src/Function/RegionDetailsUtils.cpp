@@ -85,6 +85,19 @@ int resolveAfterOrderAmountFromPairMap(const std::map<std::wstring, std::pair<in
 namespace RegionDetailsUtils
 {
 
+std::wstring buildRegionHoverText(const Region& region)
+{
+  std::wstring text = L"Hover: " + MapUtils::formatCoordinates(
+    region.getXCoordinate(), region.getYCoordinate(), region.getZCoordinate());
+  if (!region.getRegionType().empty()) text += L" " + region.getRegionType();
+  if (!region.getPeasantType().empty() && StringUtils::toUpper(region.getPeasantType()) != L"UNKNOWN")
+  {
+    text += region.getRegionType().empty() ? L" " : L", ";
+    text += region.getPeasantType();
+  }
+  return text;
+}
+
 std::wstring buildRegionSummaryText(const Region& region,
                                     const AppData* appData,
                                     int selectedUnitNumber,
