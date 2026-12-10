@@ -204,6 +204,38 @@ TEST_CASE_METHOD(GiveParserFixture, "OrderParsingUtils GIVE parses unit quantity
   CHECK(item == std::wstring(L"SILV"));
 }
 
+TEST_CASE_METHOD(GiveParserFixture, "OrderParsingUtils GIVE diagnoses a missing item after quantity")
+{
+  OrderParsingUtils::GiveTakeParseError error;
+
+  CHECK_FALSE(OrderParsingUtils::tryParseGiveTakeOrder(L"GIVE 42 5", parsed, &error));
+  CHECK(error == OrderParsingUtils::GiveTakeParseError::MissingItem);
+}
+
+TEST_CASE_METHOD(GiveParserFixture, "OrderParsingUtils GIVE NEW diagnoses a missing item after quantity")
+{
+  OrderParsingUtils::GiveTakeParseError error;
+
+  CHECK_FALSE(OrderParsingUtils::tryParseGiveTakeOrder(L"@give new 1 3", parsed, &error));
+  CHECK(error == OrderParsingUtils::GiveTakeParseError::MissingItem);
+}
+
+TEST_CASE_METHOD(GiveParserFixture, "OrderParsingUtils GIVE diagnoses a missing item after ALL")
+{
+  OrderParsingUtils::GiveTakeParseError error;
+
+  CHECK_FALSE(OrderParsingUtils::tryParseGiveTakeOrder(L"GIVE 42 ALL", parsed, &error));
+  CHECK(error == OrderParsingUtils::GiveTakeParseError::MissingItem);
+}
+
+TEST_CASE_METHOD(GiveParserFixture, "OrderParsingUtils GIVE clears a previous missing-item error for UNIT")
+{
+  auto error = OrderParsingUtils::GiveTakeParseError::MissingItem;
+
+  REQUIRE(OrderParsingUtils::tryParseGiveTakeOrder(L"GIVE 42 UNIT", parsed, &error));
+  CHECK(error == OrderParsingUtils::GiveTakeParseError::None);
+}
+
 TEST_CASE_METHOD(GiveParserFixture, "OrderParsingUtils GIVE parses ALL item")
 {
   REQUIRE(OrderParsingUtils::tryParseGiveTakeOrder(L"GIVE 2 ALL SILV", parsed));

@@ -108,6 +108,12 @@ namespace
   }
 }
 
+void ReportRepository::setAppConfig(AppConfig& config, bool persistChanges)
+{
+  appConfig_ = &config;
+  persistConfigChanges_ = persistChanges;
+}
+
 bool ReportRepository::addFromFile(const std::wstring& filePath,
                                   FactionRepository& factionRepository,
                                   RegionRepository& regionRepository,
@@ -278,13 +284,22 @@ bool ReportRepository::addFromFile(const std::wstring& filePath,
   // Parse regions and units from the report and add/update them in repositories.
   // Stage 1: Parse regions first (blocking) - other parse methods depend on populated repositories
   DebugLog(L"ReportRepository::addFromFile() - Stage 1: calling parseRegions");
+  const auto previousTerrainCount = appConfig_ ? appConfig_->getRegionMovementCosts().size() : 0;
   report.parseRegions(regionRepository,
                       unitRepository,
                       structureRepository,
                       itemRepository,
                       factionRepository,
                       shipStructureIdThreshold,
-                      flyingShipTypeTokens);
+                      flyingShipTypeTokens,
+                      appConfig_);
+  if (appConfig_ && persistConfigChanges_ && appConfig_->getRegionMovementCosts().size() != previousTerrainCount
+      && !appConfig_->save())
+  {
+    lastError_ = L"Report regions were parsed, but saving discovered terrain movement costs failed.";
+    DebugLog(lastError_);
+    return false;
+  }
   DebugLog(L"ReportRepository::addFromFile() - Stage 1 complete");
 
   // Parallel parse pipeline:

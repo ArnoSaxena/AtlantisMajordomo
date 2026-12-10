@@ -32,12 +32,16 @@
 #include "Function/MapUtils.hpp"
 #include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
+#include "Function/UnitCapacityUtils.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
+#include <tuple>
 
 namespace
 {
@@ -53,6 +57,112 @@ struct RegionKey
     if (x != other.x) return x < other.x;
     return y < other.y;
   }
+};
+
+class MaintenanceMovementProjection
+{
+public:
+  explicit MaintenanceMovementProjection(const AppData& appData) : appData_(appData) {}
+
+  template<typename UnitLike>
+  RegionKey destination(const UnitLike& unit, const std::vector<std::wstring>& originOrders,
+                        int newUnitNumber)
+  {
+    const int structureId = effectiveStructureId(unit);
+    if (structureId > 0)
+    {
+      const auto* structure = appData_.structureRepository().findByIdAndCoordinates(
+        structureId, unit.getXCoordinate(), unit.getYCoordinate(), unit.getZCoordinate());
+      const Unit* owner = structure ? appData_.unitRepository().findByNumber(structure->getOwnerUnitId()) : nullptr;
+      if (owner && effectiveStructureId(*owner) == structureId &&
+          owner->getXCoordinate() == unit.getXCoordinate() &&
+          owner->getYCoordinate() == unit.getYCoordinate() &&
+          owner->getZCoordinate() == unit.getZCoordinate())
+      {
+        const auto path = MapUtils::calculateUnitMovePath(
+          owner->getOrders(), 0, owner->getXCoordinate(), owner->getYCoordinate());
+        if (path.isSail)
+        {
+          const auto key = std::make_tuple(structureId, unit.getXCoordinate(),
+                                           unit.getYCoordinate(), unit.getZCoordinate());
+          auto found = fleets_.find(key);
+          if (found == fleets_.end())
+            found = fleets_.emplace(key, followPath(*owner, path)).first;
+          return found->second;
+        }
+      }
+    }
+    return followPath(unit, MapUtils::calculateUnitMovePath(
+      originOrders, newUnitNumber, unit.getXCoordinate(), unit.getYCoordinate()));
+  }
+
+private:
+  template<typename UnitLike>
+  static int effectiveStructureId(const UnitLike& unit)
+  {
+    return unit.getFutureStructureId() < 0 ? unit.getStructureId() : unit.getFutureStructureId();
+  }
+
+  const std::optional<MapUtils::HorizontalWrap>& wrapForLevel(int z)
+  {
+    auto found = wraps_.find(z);
+    if (found == wraps_.end())
+    {
+      std::vector<const Region*> regions;
+      const auto& repository = appData_.regionRepository();
+      for (std::size_t index = 0; index < repository.size(); ++index)
+      {
+        const Region& region = repository.at(index);
+        if (region.getZCoordinate() == z)
+          regions.push_back(&region);
+      }
+      found = wraps_.emplace(z, MapUtils::findHorizontalWrap(regions)).first;
+    }
+    return found->second;
+  }
+
+  template<typename UnitLike>
+  RegionKey followPath(const UnitLike& unit, const MapUtils::UnitMovePath& path)
+  {
+    RegionKey result { unit.getXCoordinate(), unit.getYCoordinate(), unit.getZCoordinate() };
+    if (path.coordinates.size() < 2)
+      return result;
+
+    bool blocked = false;
+    bool canSwim = false;
+    bool flyingShip = false;
+    if (path.isSail)
+    {
+      const auto ship = UnitCapacityUtils::getShipCapacities(unit, appData_);
+      blocked = !ship.hasCapacityValues || !ship.hasOwnerSkillValues ||
+                ship.shipFreeCapacity < 0 || ship.ownerSailContrib < ship.shipSkillNeed;
+      flyingShip = ship.isFlying;
+    }
+    else
+    {
+      const auto capacities = UnitCapacityUtils::getUnitCapacities(unit, appData_);
+      blocked = capacities.walkCapacity < 0;
+      canSwim = !unit.getItemsAfterOrders().empty() && capacities.hasSwimSource;
+    }
+    const auto& wrap = wrapForLevel(result.z);
+    const auto states = MapUtils::evaluateMovePath(
+      path, result.z, unit.getMoves(appData_), canSwim, appData_, wrap, blocked, flyingShip,
+      MapUtils::UnknownMovementPolicy::EstimateCostOne);
+    for (std::size_t index = 0; index < states.size(); ++index)
+    {
+      if (states[index] != MapUtils::MoveStepState::Reachable)
+        break;
+      result.x = path.coordinates[index + 1].first;
+      result.y = path.coordinates[index + 1].second;
+    }
+    if (wrap)
+      result.x = MapUtils::wrapMapXCoordinate(result.x, wrap->minX, wrap->maxX);
+    return result;
+  }
+
+  const AppData& appData_;
+  std::map<int, std::optional<MapUtils::HorizontalWrap>> wraps_;
+  std::map<std::tuple<int, int, int, int>, RegionKey> fleets_;
 };
 
 int resolveMainFactionNumber(const AppData& appData)
@@ -320,6 +430,86 @@ int resolveResourceAmount(const std::map<std::wstring, int>& resources,
 
 namespace TradeTaxUtils
 {
+std::vector<MaintenanceRow> buildMaintenanceRows(const AppData& appData,
+                                                int maintenancePerMan,
+                                                int maintenancePerLeader)
+{
+  if (maintenancePerMan <= 0 || maintenancePerLeader <= 0)
+  {
+    throw std::invalid_argument("Maintenance rates must be positive integers.");
+  }
+  const int mainFactionNumber = resolveMainFactionNumber(appData);
+  if (mainFactionNumber <= 0)
+  {
+    return {};
+  }
+
+  int latestMonth = 0;
+  int latestYear = 0;
+  bool hasLatestPeriod = appData.reportRepository().getLatestPeriod(latestMonth, latestYear);
+  if (!hasLatestPeriod)
+  {
+    hasLatestPeriod = latestReportPeriod(appData, latestMonth, latestYear);
+  }
+
+  std::map<RegionKey, MaintenanceRow> totals;
+  MaintenanceMovementProjection movement(appData);
+  const auto addUnit = [&](const auto& unit, const std::vector<std::wstring>& originOrders, int newUnitNumber)
+  {
+    const RegionKey key = movement.destination(unit, originOrders, newUnitNumber);
+    auto& row = totals[key];
+    for (const auto& [token, count] : unit.getItemsAfterOrders())
+    {
+      const auto normalizedToken = StringUtils::normalizeToken(token);
+      if (normalizedToken == L"SILV")
+      {
+        row.availableSilver += count;
+      }
+      if (count <= 0)
+      {
+        continue;
+      }
+      const Item* item = appData.itemRepository().findByIdentifierToken(normalizedToken);
+      if (item && item->isMan())
+      {
+        const int rate = normalizedToken == L"LEAD" ? maintenancePerLeader : maintenancePerMan;
+        row.requiredSilver += static_cast<std::int64_t>(count) * rate;
+      }
+    }
+  };
+
+  const auto& units = appData.unitRepository();
+  for (std::size_t index = 0; index < units.size(); ++index)
+  {
+    const Unit& unit = units.at(index);
+    if (unit.getFactionNumber() == mainFactionNumber &&
+        isCurrentPeriod(unit.getMonth(), unit.getYear(), hasLatestPeriod, latestMonth, latestYear))
+    {
+      addUnit(unit, unit.getOrders(), 0);
+    }
+  }
+  const auto& newUnits = appData.unitNewRepository();
+  for (std::size_t index = 0; index < newUnits.size(); ++index)
+  {
+    const UnitNew& unit = newUnits.at(index);
+    const Unit* origin = units.findByNumber(unit.getOriginUnit());
+    if (origin && origin->getFactionNumber() == mainFactionNumber &&
+        isCurrentPeriod(unit.getMonth(), unit.getYear(), hasLatestPeriod, latestMonth, latestYear))
+    {
+      addUnit(unit, origin->getOrders(), unit.getUnitNumber());
+    }
+  }
+
+  std::vector<MaintenanceRow> rows;
+  for (auto& [key, row] : totals)
+  {
+    row.coordinates = MapUtils::formatCoordinates(key.x, key.y, key.z);
+    row.severity = row.availableSilver > row.requiredSilver ? RowSeverity::Green : RowSeverity::Red;
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
 TaxReport buildTaxReport(const AppData& appData, const Region& region)
 {
   int latestMonth = 0;

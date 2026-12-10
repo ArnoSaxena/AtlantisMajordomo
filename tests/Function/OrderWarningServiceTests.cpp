@@ -41,7 +41,10 @@
 #include "Data/StructInfoRepository.hpp"
 
 #include <algorithm>
+#include <functional>
+#include <map>
 #include <memory>
+#include <utility>
 
 namespace
 {
@@ -68,26 +71,94 @@ private:
   WarningFactionMock faction;
 };
 
+class WarningOrderRepositoryMock : public OrderRepository
+{
+public:
+  void setOrders(int number, bool isNew, const std::vector<std::wstring>& lines)
+  {
+    auto& stored = entries[{number, isNew}];
+    stored.clear();
+    for (const auto& line : lines)
+      stored.emplace_back(number, isNew, L"", 10, 20, 1, line);
+  }
+
+  const std::vector<Order>* getOrdersForUnit(int number, bool isNew) const override
+  {
+    const auto found = entries.find({number, isNew});
+    return found == entries.end() ? nullptr : &found->second;
+  }
+
+  std::vector<std::reference_wrapper<const Order>> getOrderReferencesForUnit(
+    int number, bool isNew) const override
+  {
+    std::vector<std::reference_wrapper<const Order>> result;
+    if (const auto* stored = getOrdersForUnit(number, isNew))
+      for (const auto& order : *stored)
+        result.push_back(std::cref(order));
+    return result;
+  }
+
+private:
+  std::map<std::pair<int, bool>, std::vector<Order>> entries;
+};
+
 class WarningItemMock : public Item
 {
 public:
-  WarningItemMock() : Item(L"SILV", L"silver", 0, false, false, false, false, false, 0, 0, 0, 0, 0, false) {}
+  WarningItemMock(std::wstring tokenValue = L"SILV", std::wstring name = L"silver", bool manValue = false)
+    : Item(tokenValue, name, 0, false, false, false, false, false, 0, 0, 0, 0, 0, manValue),
+      token(std::move(tokenValue)), man(manValue) {}
   const std::wstring& getIdentifierToken() const override { return token; }
+  bool isMan() const override { return man; }
+  int getSwimCapacity() const override { return swimCapacity; }
+  int getFlyCapacity() const override { return flyCapacity; }
+  int getShipSpeedHexesPerMonth() const override { return shipSpeed; }
+  int swimCapacity { 0 };
+  int flyCapacity { 0 };
+  int shipSpeed { 0 };
 
 private:
-  std::wstring token { L"SILV" };
+  std::wstring token;
+  bool man;
 };
 
 class WarningItemRepositoryMock : public ItemRepository
 {
 public:
+  void enableSwimming() { peasant.swimCapacity = 10; }
+  void addShip(const std::wstring& token, bool flying)
+  {
+    auto ship = std::make_unique<WarningItemMock>(token, token);
+    ship->shipSpeed = 4;
+    ship->flyCapacity = flying ? 100 : 0;
+    ships.push_back(std::move(ship));
+  }
   const Item* findByIdentifierToken(const std::wstring& token) const override
   {
-    return token == L"SILV" ? &silver : nullptr;
+    if (token == L"SILV") return &silver;
+    if (token == L"LEAD") return &leader;
+    if (token == L"PEAS") return &peasant;
+    for (const auto& ship : ships)
+      if (ship->getIdentifierToken() == token) return ship.get();
+    return nullptr;
+  }
+
+  int calculateManItemCount(const std::map<std::wstring, int>& counts) const override
+  {
+    int total = 0;
+    for (const auto& [token, count] : counts)
+    {
+      const Item* item = findByIdentifierToken(token);
+      if (count > 0 && item && item->isMan()) total += count;
+    }
+    return total;
   }
 
 private:
+  std::vector<std::unique_ptr<WarningItemMock>> ships;
   WarningItemMock silver;
+  WarningItemMock leader { L"LEAD", L"leader", true };
+  WarningItemMock peasant { L"PEAS", L"peasant", true };
 };
 
 class WarningUnitMock : public Unit
@@ -95,14 +166,17 @@ class WarningUnitMock : public Unit
 public:
   WarningUnitMock(int number, int faction, int x, int silver)
     : Unit(number, L"Unit", faction, 0, x, 20, 1, {}, 0, 0, 0, 0, 0, {}, 1, 1),
-      number(number), faction(faction), x(x), items{{L"SILV", silver}}
+      number(number), faction(faction), x(x), items{{L"PEAS", 1}, {L"SILV", silver}}
   {
   }
 
   int getUnitNumber() const override { return number; }
   int getFactionNumber() const override { return faction; }
+  int getStructureId() const override { return structureId; }
   int getXCoordinate() const override { return x; }
   const std::map<std::wstring, int>& getItems() const override { return items; }
+  void setInventory(std::map<std::wstring, int> value) { items = std::move(value); }
+  int structureId { 0 };
 
 private:
   int number;
@@ -135,7 +209,7 @@ public:
   std::size_t size() const override { return entries.size(); }
   const Unit& at(std::size_t index) const override { return *entries.at(index); }
 
-  Unit& addUnit(int number, int faction, int x, int silver)
+  WarningUnitMock& addUnit(int number, int faction, int x, int silver)
   {
     entries.push_back(std::make_unique<WarningUnitMock>(number, faction, x, silver));
     return *entries.back();
@@ -161,10 +235,13 @@ public:
 class WarningSkillMock : public Skill
 {
 public:
-  WarningSkillMock() : Skill(L"COMB", L"Combat") {}
+  WarningSkillMock(std::wstring tokenValue = L"COMB", bool magicValue = false)
+    : Skill(tokenValue, tokenValue), token(std::move(tokenValue)), magic(magicValue) {}
   const std::wstring& getIdentifierToken() const override { return token; }
+  bool isMagic() const override { return magic; }
 private:
-  std::wstring token { L"COMB" };
+  std::wstring token;
+  bool magic;
 };
 
 class WarningSkillRepositoryMock : public SkillRepository
@@ -172,11 +249,14 @@ class WarningSkillRepositoryMock : public SkillRepository
 public:
   const Skill* findByIdentifier(const std::wstring& token) const override
   {
+    if (magicEnabled && token == L"FIRE") return &fire;
     return enabled && token == L"COMB" ? &combat : nullptr;
   }
   bool enabled { false };
+  bool magicEnabled { false };
 private:
   WarningSkillMock combat;
+  WarningSkillMock fire { L"FIRE", true };
 };
 
 class WarningNewUnitMock : public UnitNew
@@ -184,6 +264,7 @@ class WarningNewUnitMock : public UnitNew
 public:
   WarningNewUnitMock()
     : UnitNew(7, L"New", 0, 10, 20, 1, {}, {{ L"SILV", 100 }}, 0, 0, 0, 0, 0, {}, 1, 1, 100) {}
+  int getFactionNumber() const override { return 1; }
 };
 
 class WarningNewUnitRepositoryMock : public UnitNewRepository
@@ -204,31 +285,467 @@ private:
   WarningNewUnitMock unit;
 };
 
+class WarningFleetMock : public Structure
+{
+public:
+  WarningFleetMock(int id, int owner, std::map<std::wstring, int> ships)
+    : Structure(id, 10, 20, 1, L"Fleet", L"", false, 1, 1)
+  {
+    setOwnerUnitId(owner);
+    setFleetItems(std::move(ships));
+  }
+  bool isFlying() const override { return false; }
+};
+
+class WarningStructureRepositoryMock : public StructureRepository
+{
+public:
+  void addFleet(int id, int owner, std::map<std::wstring, int> ships)
+  {
+    fleets.push_back(std::make_unique<WarningFleetMock>(id, owner, std::move(ships)));
+  }
+  const Structure* findByIdAndCoordinates(int id, int x, int y, int z) const override
+  {
+    for (const auto& fleet : fleets)
+      if (fleet->getStructureId() == id && x == 10 && y == 20 && z == 1) return fleet.get();
+    return nullptr;
+  }
+  Structure* findByIdAndCoordinates(int id, int x, int y, int z) override
+  {
+    for (const auto& fleet : fleets)
+      if (fleet->getStructureId() == id && x == 10 && y == 20 && z == 1) return fleet.get();
+    return nullptr;
+  }
+private:
+  std::vector<std::unique_ptr<WarningFleetMock>> fleets;
+};
+
+class MovementWarningRegionMock : public Region
+{
+public:
+  MovementWarningRegionMock(int x, int y, std::wstring terrain)
+    : Region(x, y, 1, terrain, L"", false, L"", L"", L"", 0)
+    , terrain_(std::move(terrain))
+  {
+  }
+
+  const std::wstring& getRegionType() const override { return terrain_; }
+
+private:
+  std::wstring terrain_;
+};
+
+class MovementWarningRegionRepositoryMock : public RegionRepository
+{
+public:
+  MovementWarningRegionMock& addRegion(int x, int y, const std::wstring& terrain)
+  {
+    entries.push_back(std::make_unique<MovementWarningRegionMock>(x, y, terrain));
+    return *entries.back();
+  }
+
+  Region* findByCoordinates(int x, int y, int z) override
+  {
+    for (const auto& region : entries)
+    {
+      if (region->getXCoordinate() == x && region->getYCoordinate() == y && region->getZCoordinate() == z)
+      {
+        return region.get();
+      }
+    }
+    return nullptr;
+  }
+
+  const Region* findByCoordinates(int x, int y, int z) const override
+  {
+    for (const auto& region : entries)
+    {
+      if (region->getXCoordinate() == x && region->getYCoordinate() == y && region->getZCoordinate() == z)
+      {
+        return region.get();
+      }
+    }
+    return nullptr;
+  }
+
+  std::size_t size() const override { return entries.size(); }
+  const Region& at(std::size_t index) const override { return *entries.at(index); }
+
+private:
+  std::vector<std::unique_ptr<MovementWarningRegionMock>> entries;
+};
+
 struct GiveTakeWarningFixture
 {
   WarningReportRepositoryMock reports;
   WarningFactionRepositoryMock factions;
   WarningItemRepositoryMock items;
   WarningSkillRepositoryMock skills;
-  WarningEmptyRepositoryMock<RegionRepository> regions;
+  MovementWarningRegionRepositoryMock regions;
   WarningUnitRepositoryMock units;
   WarningNewUnitRepositoryMock newUnits;
   WarningEmptyRepositoryMock<BattleRepository> battles;
   WarningEmptyRepositoryMock<EventRepository> events;
-  WarningEmptyRepositoryMock<StructureRepository> structures;
+  WarningStructureRepositoryMock structures;
   WarningEmptyRepositoryMock<StructInfoRepository> structureInfo;
-  WarningEmptyRepositoryMock<OrderRepository> orders;
+  WarningOrderRepositoryMock orders;
   AppData appData { AppData::Repositories {
     reports, factions, items, skills, regions, units, newUnits,
     battles, events, structures, structureInfo, orders
   } };
 
-  static bool hasWarning(const Unit& unit, const std::wstring& warning)
+  WarningUnitMock& addShipOwner(int number, int fleetId, std::map<std::wstring, int> ships)
+  {
+    auto& owner = units.addUnit(number, 1, 10, 0);
+    owner.structureId = fleetId;
+    owner.setOrders({L"WORK"});
+    structures.addFleet(fleetId, number, std::move(ships));
+    return owner;
+  }
+
+  Unit& addMage(int number = 2)
+  {
+    skills.magicEnabled = true;
+    auto& mage = units.addUnit(number, 1, 10, 0);
+    mage.setInventory({ { L"LEAD", 1 } });
+    mage.setSkills({ { L"FIRE", 30 } });
+    return mage;
+  }
+
+  template<typename UnitLike>
+  static bool hasWarning(const UnitLike& unit, const std::wstring& warning)
   {
     const auto& warnings = unit.getWarnings();
     return std::find(warnings.begin(), warnings.end(), warning) != warnings.end();
   }
 };
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warns when a flying ship joins a non-flying fleet", "[OrderWarnings][Fleet]")
+{
+  items.addShip(L"AIRS", true);
+  items.addShip(L"BOAT", false);
+  auto& giver = addShipOwner(100, 10, {{L"AIRS", 1}});
+  addShipOwner(200, 20, {{L"BOAT", 1}});
+  giver.setOrders({L"GIVE 200 1 AIRS", L"WORK"});
+  OrderWarningService::runForMainFaction(appData);
+  CHECK(hasWarning(giver, L"GIVE: cannot mix flying and non-flying ships in one fleet: GIVE 200 1 AIRS"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warns when a non-flying ship joins a flying fleet", "[OrderWarnings][Fleet]")
+{
+  items.addShip(L"AIRS", true);
+  items.addShip(L"BOAT", false);
+  auto& giver = addShipOwner(100, 10, {{L"BOAT", 1}});
+  addShipOwner(200, 20, {{L"AIRS", 1}});
+  giver.setOrders({L"GIVE 200 ALL BOAT", L"WORK"});
+  OrderWarningService::runForMainFaction(appData);
+  CHECK(hasWarning(giver, L"GIVE: cannot mix flying and non-flying ships in one fleet: GIVE 200 ALL BOAT"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE permits ships of the same flight category in a fleet", "[OrderWarnings][Fleet]")
+{
+  items.addShip(L"AIRS", true);
+  auto& giver = addShipOwner(100, 10, {{L"AIRS", 1}});
+  addShipOwner(200, 20, {{L"AIRS", 1}});
+  giver.setOrders({L"GIVE 200 1 AIRS", L"WORK"});
+  OrderWarningService::runForMainFaction(appData);
+  CHECK(giver.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE tracks ships previously given to a new fleet owner", "[OrderWarnings][Fleet]")
+{
+  items.addShip(L"AIRS", true);
+  items.addShip(L"BOAT", false);
+  auto& flyingOwner = addShipOwner(100, 10, {{L"AIRS", 1}});
+  auto& seaOwner = addShipOwner(101, 11, {{L"BOAT", 1}});
+  auto& receiver = units.addUnit(200, 1, 10, 0);
+  receiver.setOrders({L"WORK"});
+  flyingOwner.setOrders({L"GIVE 200 1 AIRS", L"WORK"});
+  seaOwner.setOrders({L"GIVE 200 1 BOAT", L"WORK"});
+  OrderWarningService::runForMainFaction(appData);
+  CHECK(hasWarning(seaOwner, L"GIVE: cannot mix flying and non-flying ships in one fleet: GIVE 200 1 BOAT"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE tracks ships previously given to a NEW fleet owner", "[OrderWarnings][Fleet]")
+{
+  items.addShip(L"AIRS", true);
+  items.addShip(L"BOAT", false);
+  auto& giver = addShipOwner(100, 10, {{L"AIRS", 1}, {L"BOAT", 1}});
+  newUnits.enabled = true;
+  giver.setOrders({L"GIVE NEW 7 1 AIRS", L"GIVE NEW 7 1 BOAT", L"WORK"});
+  OrderWarningService::runForMainFaction(appData);
+  CHECK(hasWarning(giver, L"GIVE: cannot mix flying and non-flying ships in one fleet: GIVE NEW 7 1 BOAT"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE ALL EXCEPT does not warn about mixing when no ships move", "[OrderWarnings][Fleet]")
+{
+  items.addShip(L"AIRS", true);
+  items.addShip(L"BOAT", false);
+  auto& giver = addShipOwner(100, 10, {{L"AIRS", 1}});
+  addShipOwner(200, 20, {{L"BOAT", 1}});
+  giver.setOrders({L"GIVE 200 ALL AIRS EXCEPT 1", L"WORK"});
+  OrderWarningService::runForMainFaction(appData);
+  CHECK(giver.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "FORM GIVE warns when a NEW fleet owner gives an incompatible ship", "[OrderWarnings][Fleet]")
+{
+  items.addShip(L"AIRS", true);
+  items.addShip(L"BOAT", false);
+  auto& giver = addShipOwner(100, 10, {{L"BOAT", 1}});
+  addShipOwner(200, 20, {{L"AIRS", 1}});
+  newUnits.enabled = true;
+  giver.setOrders({L"GIVE NEW 7 1 BOAT", L"FORM 7", L"GIVE 200 1 BOAT", L"WORK", L"END", L"WORK"});
+  OrderWarningService::runForMainFaction(appData);
+  const auto* formed = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(formed != nullptr);
+  CHECK(hasWarning(*formed, L"GIVE: cannot mix flying and non-flying ships in one fleet: GIVE 200 1 BOAT"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE does not merge ships into a fleet merely occupied by the recipient", "[OrderWarnings][Fleet]")
+{
+  items.addShip(L"AIRS", true);
+  items.addShip(L"BOAT", false);
+  auto& giver = addShipOwner(100, 10, {{L"AIRS", 1}});
+  addShipOwner(200, 20, {{L"BOAT", 1}});
+  auto& passenger = units.addUnit(201, 1, 10, 0);
+  passenger.structureId = 20;
+  passenger.setOrders({L"WORK"});
+  giver.setOrders({L"GIVE 201 1 AIRS", L"WORK"});
+  OrderWarningService::runForMainFaction(appData);
+  CHECK(giver.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "SAIL warns when destination region information is missing", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({L"SAIL N"});
+  regions.addRegion(10, 20, L"ocean");
+  OrderWarningService::runForMainFaction(appData);
+  CHECK(hasWarning(unit, L"Unknown region at (10,18,1); add region information."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "MOVE warns about unknown destination movement cost", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE N" });
+  regions.addRegion(10, 18, L"crystal");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+  CHECK(appData.appConfig().getRegionMovementCosts().count(L"crystal") == 1);
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "MOVE warns when destination region information is missing", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE N" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"Unknown region at (10,18,1); add region information."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "MOVE warns when a non-swimmer enters ocean", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE N" });
+  regions.addRegion(10, 18, L"ocean");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"Cannot MOVE/ADVANCE into water at (10,18,1): unit has no swimming capacity."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "ADVANCE warns when a non-swimmer enters a lake", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"ADVANCE N" });
+  regions.addRegion(10, 18, L"lake");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"Cannot MOVE/ADVANCE into water at (10,18,1): unit has no swimming capacity."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "MOVE into water does not warn for a swimmer", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE N" });
+  regions.addRegion(10, 18, L"ocean");
+  items.enableSwimming();
+  unit.setItemsAfterOrders(unit.getItems());
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(unit, L"Cannot MOVE/ADVANCE into water at (10,18,1): unit has no swimming capacity."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "FORM MOVE warns on a non-swimmer entering water", "[OrderWarnings][MovementCost]")
+{
+  auto& origin = units.addUnit(100, 1, 10, 0);
+  origin.setOrders({ L"FORM 7", L"MOVE N", L"END", L"WORK" });
+  newUnits.enabled = true;
+  regions.addRegion(10, 18, L"ocean");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  const auto* formed = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(formed != nullptr);
+  CHECK(hasWarning(*formed, L"Cannot MOVE/ADVANCE into water at (10,18,1): unit has no swimming capacity."));
+  CHECK_FALSE(hasWarning(origin, L"Cannot MOVE/ADVANCE into water at (10,18,1): unit has no swimming capacity."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "MOVE does not warn about an insufficient movement budget", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE N" });
+  regions.addRegion(10, 18, L"plain");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(unit.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Movement warnings normalize a wrapped water destination", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE NE" });
+  regions.addRegion(10, 20, L"plain").setRegionReport(L"Exits:\nNortheast: lake (1,19)");
+  regions.addRegion(1, 19, L"lake");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"Cannot MOVE/ADVANCE into water at (1,19,1): unit has no swimming capacity."));
+  CHECK_FALSE(hasWarning(unit, L"Unknown region at (11,19,1); add region information."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "ADVANCE warns about unknown destination movement cost", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"ADVANCE N" });
+  regions.addRegion(10, 18, L"crystal");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "SAIL does not warn about unknown destination movement cost", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"SAIL N" });
+  regions.addRegion(10, 18, L"crystal");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(unit, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Movement warns when a known terrain is configured as unknown", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE N" });
+  regions.addRegion(10, 18, L"forest");
+  appData.appConfig().setRegionMovementCost(L"forest", -1);
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"Unknown movement cost for region type 'forest'; update Settings > Region movement costs."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "FORM MOVE places unknown movement cost warning on the new unit", "[OrderWarnings][MovementCost]")
+{
+  auto& origin = units.addUnit(100, 1, 10, 0);
+  origin.setOrders({ L"FORM 7", L"MOVE N", L"END", L"WORK" });
+  newUnits.enabled = true;
+  regions.addRegion(10, 18, L"crystal");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  const auto* formed = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(formed != nullptr);
+  CHECK(hasWarning(*formed, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+  CHECK_FALSE(hasWarning(origin, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "FORM ADVANCE checks unknown destination movement costs", "[OrderWarnings][MovementCost]")
+{
+  auto& origin = units.addUnit(100, 1, 10, 0);
+  origin.setOrders({ L"FORM 7", L"ADVANCE N", L"END", L"WORK" });
+  newUnits.enabled = true;
+  regions.addRegion(10, 18, L"crystal");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  const auto* formed = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(formed != nullptr);
+  CHECK(hasWarning(*formed, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "FORM SAIL does not warn about unknown destination movement costs", "[OrderWarnings][MovementCost]")
+{
+  auto& origin = units.addUnit(100, 1, 10, 0);
+  origin.setOrders({ L"FORM 7", L"SAIL N", L"END", L"WORK" });
+  newUnits.enabled = true;
+  regions.addRegion(10, 18, L"crystal");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  const auto* formed = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(formed != nullptr);
+  CHECK_FALSE(hasWarning(*formed, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Movement warning checks later destinations along a route", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE N NE" });
+  regions.addRegion(10, 18, L"plain");
+  regions.addRegion(11, 17, L"crystal");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Updating terrain cost clears the movement warning", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE N" });
+  regions.addRegion(10, 18, L"crystal");
+  OrderWarningService::runForMainFaction(appData);
+  REQUIRE(hasWarning(unit, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+
+  appData.appConfig().setRegionMovementCost(L"crystal", 3);
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(unit, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Movement cost warning ignores the departure region", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 1, 10, 0);
+  unit.setOrders({ L"MOVE N" });
+  regions.addRegion(10, 20, L"crystal");
+  regions.addRegion(10, 18, L"plain");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(unit, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Movement cost warnings do not apply to other factions", "[OrderWarnings][MovementCost]")
+{
+  auto& unit = units.addUnit(100, 2, 10, 0);
+  unit.setOrders({ L"MOVE N" });
+  regions.addRegion(10, 18, L"crystal");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(unit, L"Unknown movement cost for region type 'crystal'; update Settings > Region movement costs."));
 }
 
 struct OrderWarningServiceFixture
@@ -632,6 +1149,109 @@ TEST_CASE_METHOD(GiveTakeWarningFixture, "Commented FORM commands do not cause c
   CHECK_FALSE(hasWarning(origin, L"Duplicate FORM 7"));
 }
 
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY accepts a lowercase can-study token without a skill description")
+{
+  Unit& student = units.addUnit(100, 1, 10, 100);
+  student.setCanStudySkillTokens({ L"EART" });
+  student.setOrders({ L"study eart" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(student.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY accepts an unknown skill absent from the can-study list")
+{
+  Unit& student = units.addUnit(100, 1, 10, 10);
+  student.setOrders({ L"study weap" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(student.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY warns when an unknown skill's estimated cost is unaffordable")
+{
+  Unit& student = units.addUnit(100, 1, 10, 5);
+  student.setOrders({ L"study weap" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(student, L"not enough silver for STUDY WEAP"));
+  CHECK_FALSE(hasWarning(student, L"STUDY: syntax error: expected an exact skill token, got weap"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY accepts a learned token without a skill description")
+{
+  Unit& student = units.addUnit(100, 1, 10, 100);
+  student.setSkills({ { L"EART", 30 } });
+  student.setOrders({ L"STUDY eart" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(student.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY accepts a described skill the unit has not learned")
+{
+  skills.enabled = true;
+  Unit& student = units.addUnit(100, 1, 10, 100);
+  student.setOrders({ L"STUDY comb" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(student, L"STUDY: syntax error: expected an exact skill token, got comb"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY rejects a prefix of a can-study token")
+{
+  Unit& student = units.addUnit(100, 1, 10, 100);
+  student.setCanStudySkillTokens({ L"EART" });
+  student.setOrders({ L"STUDY ear" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(student, L"STUDY: syntax error: expected an exact skill token, got ear"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY rejects punctuation around a can-study token")
+{
+  Unit& student = units.addUnit(100, 1, 10, 100);
+  student.setCanStudySkillTokens({ L"EART" });
+  student.setOrders({ L"STUDY [EART]" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(student, L"STUDY: syntax error: expected an exact skill token, got [EART]"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TEACH recognizes a student studying an undescribed can-study skill")
+{
+  Unit& teacher = units.addUnit(100, 1, 10, 100);
+  Unit& student = units.addUnit(200, 1, 10, 100);
+  student.setCanStudySkillTokens({ L"EART" });
+  student.setOrders({ L"STUDY eart" });
+  teacher.setOrders({ L"TEACH 200" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(teacher, L"TEACH: student unit 200 is not studying"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TEACH recognizes a NEW student studying an undescribed can-study skill")
+{
+  newUnits.enabled = true;
+  UnitNew* student = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(student);
+  student->setCanStudySkillTokens({ L"EART" });
+  Unit& teacher = units.addUnit(100, 1, 10, 100);
+  teacher.setOrders({ L"FORM 7", L"STUDY eart", L"END", L"TEACH NEW 7" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(teacher, L"TEACH: student unit NEW 7 is not studying"));
+}
+
 TEST_CASE_METHOD(GiveTakeWarningFixture, "TEACH recognizes a studying NEW unit")
 {
   skills.enabled = true;
@@ -656,6 +1276,184 @@ TEST_CASE_METHOD(GiveTakeWarningFixture, "TEACH reports a missing NEW student ev
   CHECK(hasWarning(teacher, L"TEACH: student unit NEW 7 not found"));
 }
 
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Units with items but no men warn without transfer orders")
+{
+  auto& unit = units.addUnit(1, 1, 10, 100);
+  unit.setInventory({ { L"SILV", 100 } });
+  unit.setOrders({ L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"unit has items but no men"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Completely empty units do not warn about missing men")
+{
+  auto& unit = units.addUnit(1, 1, 10, 0);
+  unit.setInventory({});
+  unit.setOrders({ L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(unit.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Zero-count items do not make a unit nonempty")
+{
+  auto& unit = units.addUnit(1, 1, 10, 0);
+  unit.setInventory({ { L"LEAD", 0 }, { L"SILV", 0 } });
+  unit.setOrders({ L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(unit.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Zero-count men do not suppress a missing-men warning")
+{
+  auto& unit = units.addUnit(1, 1, 10, 100);
+  unit.setInventory({ { L"PEAS", 0 }, { L"SILV", 100 } });
+  unit.setOrders({ L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(unit, L"unit has items but no men"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Units with men and other items do not warn about missing men")
+{
+  Unit& unit = units.addUnit(1, 1, 10, 100);
+  unit.setOrders({ L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(unit.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE of the last men warns when other items remain")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 100);
+  units.addUnit(2, 1, 10, 0);
+  issuer.setOrders({ L"WORK", L"GIVE 2 ALL PEAS" });
+  orders.setOrders(1, false, issuer.getOrders());
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer, L"unit has items but no men"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Incoming men prevent the missing-men warning")
+{
+  auto& recipient = units.addUnit(1, 1, 10, 100);
+  recipient.setInventory({ { L"SILV", 100 } });
+  recipient.setOrders({ L"WORK" });
+  auto& issuer = units.addUnit(2, 1, 10, 0);
+  issuer.setInventory({ { L"PEAS", 2 } });
+  issuer.setOrders({ L"WORK", L"GIVE 1 1 PEAS" });
+  orders.setOrders(2, false, issuer.getOrders());
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(recipient.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "NEW units with items but no men warn")
+{
+  newUnits.enabled = true;
+  const UnitNew* unit = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(unit != nullptr);
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(*unit, L"unit has items but no men"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Completely empty NEW units do not warn about missing men")
+{
+  newUnits.enabled = true;
+  UnitNew* unit = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(unit != nullptr);
+  unit->setItems({});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(unit->getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Men given to a NEW unit prevent the missing-men warning")
+{
+  newUnits.enabled = true;
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"PEAS", 2 } });
+  issuer.setOrders({ L"WORK", L"GIVE NEW 7 1 PEAS" });
+  orders.setOrders(1, false, issuer.getOrders());
+  const UnitNew* recipient = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(recipient != nullptr);
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(*recipient, L"unit has items but no men"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "NEW units recruit men with silver from pending GIVE orders without a missing-men warning")
+{
+  newUnits.enabled = true;
+  UnitNew* recruit = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(recruit != nullptr);
+  recruit->setItems({});
+  auto& origin = units.addUnit(100, 1, 10, 100);
+  origin.setOrders({L"GIVE NEW 7 100 SILV", L"WORK", L"FORM 7", L"BUY 1 PEAS", L"WORK", L"END"});
+  orders.setOrders(100, false, {L"GIVE NEW 7 100 SILV", L"WORK"});
+  orders.setOrders(7, true, {L"BUY 1 PEAS", L"WORK"});
+  regions.addRegion(10, 20, L"plain").setForSaleItem(L"PEAS", 5, 10);
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(*recruit, L"unit has items but no men"));
+  CHECK(recruit->getItems().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "NEW units with pending BUY ALL recruitment do not warn about missing men")
+{
+  newUnits.enabled = true;
+  UnitNew* recruit = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(recruit != nullptr);
+  units.addUnit(100, 1, 10, 0).setOrders({L"WORK", L"FORM 7", L"BUY ALL PEAS", L"WORK", L"END"});
+  orders.setOrders(7, true, {L"BUY ALL PEAS", L"WORK"});
+  regions.addRegion(10, 20, L"plain").setForSaleItem(L"PEAS", 5, 10);
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(*recruit, L"unit has items but no men"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "NEW units still warn about missing men when pending recruitment has no market supply")
+{
+  newUnits.enabled = true;
+  UnitNew* recruit = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(recruit != nullptr);
+  units.addUnit(100, 1, 10, 0).setOrders({L"WORK", L"FORM 7", L"BUY 1 PEAS", L"WORK", L"END"});
+  orders.setOrders(7, true, {L"BUY 1 PEAS", L"WORK"});
+  regions.addRegion(10, 20, L"plain").setForSaleItem(L"PEAS", 0, 10);
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(*recruit, L"unit has items but no men"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Existing units with pending recruitment do not warn about missing men")
+{
+  auto& recruit = units.addUnit(1, 1, 10, 100);
+  recruit.setInventory({{L"SILV", 100}});
+  recruit.setOrders({L"BUY 1 PEAS", L"WORK"});
+  orders.setOrders(1, false, recruit.getOrders());
+  regions.addRegion(10, 20, L"plain").setForSaleItem(L"PEAS", 5, 10);
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(recruit, L"unit has items but no men"));
+}
+
 TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warning explains insufficient inventory")
 {
   Unit& issuer = units.addUnit(1, 1, 10, 50);
@@ -665,6 +1463,191 @@ TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warning explains insufficient inv
   OrderWarningService::runForMainFaction(appData);
 
   CHECK(hasWarning(issuer, L"not enough SILV to give to unit 4104 (requested 100, available 50)"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warns when a quantity has no item")
+{
+  Unit& issuer = units.addUnit(1, 1, 10, 100);
+  issuer.addOrder(L"give 42 5");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer, L"GIVE: missing item after quantity or ALL: give 42 5"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE NEW warns when a quantity has no item")
+{
+  Unit& issuer = units.addUnit(1, 1, 10, 100);
+  issuer.addOrder(L"@give new 1 3");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer, L"GIVE: missing item after quantity or ALL: @give new 1 3"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE UNIT does not require an item")
+{
+  Unit& issuer = units.addUnit(1, 1, 10, 0);
+  units.addUnit(2, 1, 10, 0);
+  issuer.setOrders({ L"WORK", L"GIVE 2 UNIT" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(issuer.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warns when leaders would be added to a mage")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"LEAD", 2 } });
+  addMage();
+  issuer.addOrder(L"GIVE 2 1 LEAD");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer, L"GIVE: cannot give men to mage unit 2: GIVE 2 1 LEAD"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warns for both mage and leader incompatibility")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"PEAS", 2 } });
+  addMage();
+  issuer.addOrder(L"GIVE 2 1 PEAS");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer, L"GIVE: cannot give men to mage unit 2: GIVE 2 1 PEAS"));
+  CHECK(hasWarning(issuer, L"GIVE: cannot give non-LEAD men to LEAD unit 2: GIVE 2 1 PEAS"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE ALL warns when men would be added to a mage")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"LEAD", 2 } });
+  addMage();
+  issuer.addOrder(L"GIVE 2 ALL LEAD");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer, L"GIVE: cannot give men to mage unit 2: GIVE 2 ALL LEAD"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE ALL EXCEPT does not warn when no men would move")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"LEAD", 2 } });
+  addMage();
+  issuer.setOrders({ L"WORK", L"GIVE 2 ALL LEAD EXCEPT 2" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(issuer.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warns when non-leader men would be added to leaders")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"PEAS", 2 } });
+  units.addUnit(2, 1, 10, 0).setInventory({ { L"LEAD", 2 } });
+  issuer.addOrder(L"GIVE 2 1 PEAS");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer, L"GIVE: cannot give non-LEAD men to LEAD unit 2: GIVE 2 1 PEAS"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE permits leaders to join a non-mage leader")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"LEAD", 2 } });
+  auto& recipient = units.addUnit(2, 1, 10, 0);
+  recipient.setInventory({ { L"LEAD", 1 } });
+  recipient.setSkills({ { L"COMB", 30 } });
+  skills.enabled = true;
+  issuer.setOrders({ L"WORK", L"GIVE 2 1 LEAD" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(issuer.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE permits non-men items to a mage")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 100);
+  issuer.setInventory({ { L"LEAD", 1 }, { L"SILV", 100 } });
+  addMage();
+  issuer.setOrders({ L"WORK", L"GIVE 2 10 SILV" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(issuer.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE NEW warns when men would be added to a mage")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"LEAD", 2 } });
+  newUnits.enabled = true;
+  skills.magicEnabled = true;
+  UnitNew* recipient = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(recipient != nullptr);
+  recipient->setItems({ { L"LEAD", 1 } });
+  recipient->setSkills({ { L"FIRE", 30 } });
+  issuer.addOrder(L"GIVE NEW 7 1 LEAD");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer, L"GIVE: cannot give men to mage NEW unit 7: GIVE NEW 7 1 LEAD"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE tracks leaders previously given to a NEW recipient")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"LEAD", 2 }, { L"PEAS", 2 } });
+  newUnits.enabled = true;
+  issuer.setOrders({ L"GIVE NEW 7 1 LEAD", L"GIVE NEW 7 ALL PEAS EXCEPT 1" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer, L"GIVE: cannot give non-LEAD men to LEAD NEW unit 7: GIVE NEW 7 ALL PEAS EXCEPT 1"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE permits non-leader men to join other non-leader men")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"PEAS", 2 } });
+  units.addUnit(2, 1, 10, 0).setInventory({ { L"PEAS", 1 } });
+  issuer.setOrders({ L"WORK", L"GIVE 2 1 PEAS" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(issuer.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE permits a mage's self-transfer of men")
+{
+  Unit& mage = addMage(1);
+  mage.setOrders({ L"WORK", L"GIVE 1 1 LEAD" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(mage.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE does not classify multiple leaders with magic as a single-leader mage")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"LEAD", 2 } });
+  auto& recipient = units.addUnit(2, 1, 10, 0);
+  recipient.setInventory({ { L"LEAD", 2 } });
+  recipient.setSkills({ { L"FIRE", 30 } });
+  skills.magicEnabled = true;
+  issuer.setOrders({ L"WORK", L"GIVE 2 1 LEAD" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(issuer.getWarnings().empty());
 }
 
 TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warning identifies a recipient absent from the report")

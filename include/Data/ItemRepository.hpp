@@ -89,6 +89,8 @@ public:
 
   virtual int calculateTotalWeight(const std::map<std::wstring, int>& itemCounts) const;
   virtual int calculateManItemCount(const std::map<std::wstring, int>& itemCounts) const;
+  // Best minimum move rate using one mount per man; 0 without known men.
+  virtual int calculateMoves(const std::map<std::wstring, int>& itemCounts) const;
 
 private:
   std::vector<Item> items_;

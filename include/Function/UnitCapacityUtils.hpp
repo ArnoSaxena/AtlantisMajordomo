@@ -25,9 +25,18 @@
 class AppData;
 class Unit;
 class UnitNew;
+class Structure;
 
 namespace UnitCapacityUtils
 {
+
+// A fleet can fly only when every positive-count vessel has reported flight capacity.
+bool isFlyingShip(const Structure& structure, const AppData& appData);
+
+// Uses the first movement order (including a NEW unit's own FORM block).
+// SAIL uses the slowest ship; missing ship/speed data returns 0, never land speed.
+int getUnitMoves(const Unit& unit, const AppData& appData);
+int getUnitMoves(const UnitNew& unit, const AppData& appData);
 
 /**
  * @brief Weight and movement-capacity values for a single unit.
@@ -66,8 +75,8 @@ struct ShipCapacities
     int  ownerSailContrib      { 0 };   ///< owner's effective sailing: manCount × SAIL level
     bool hasCapacityValues     { false };
     bool hasOwnerSkillValues   { false }; ///< true when the unit is the declared ship owner
-    bool isFlying              { false }; ///< structure->isFlying() — ship is currently airborne
-    bool isCapableOfFlying     { false }; ///< ship item has fly capacity > 0 (can ever fly)
+    bool isFlying              { false }; ///< every vessel has reported fly capacity > 0
+    bool isCapableOfFlying     { false }; ///< same classification; there is no airborne/grounded toggle
 };
 
 /**

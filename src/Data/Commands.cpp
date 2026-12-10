@@ -330,16 +330,6 @@ namespace
   };
 
   /**
-  * @brief Resolves the per-man monthly silver study cost for a skill.
-  *
-  * Prefers level 1 cost and falls back to the first positive level cost.
-  */
-  int resolveStudyCostPerManMonth(const Skill& skill)
-  {
-    return skill.getStudyCost();
-  }
-
-  /**
   * @brief Resolves a skill using identifier token first, then by display name.
   */
   const Skill* findSkillByTokenOrNameNormalized(const AppData& appData,
@@ -3072,14 +3062,12 @@ namespace
           return;
         }
 
-        const std::wstring studyOperand = StringUtils::trimWhitespace(parsedCommand.study.skillToken);
-        const Skill* studiedSkill =
-          appData.skillRepository().findByIdentifier(StringUtils::toUpper(studyOperand));
-
-        if (!studiedSkill)
+        OrderParsingUtils::StudySkill studySkill;
+        if (!OrderParsingUtils::tryResolveStudySkill(appData, parsedCommand.study.skillToken, studySkill))
         {
           return;
         }
+        const Skill* studiedSkill = studySkill.definition;
 
         auto skillsIter = originSkillsMap.find(originUnitNumber);
         const std::map<std::wstring, int>* fallbackSkillsPtr = nullptr;
@@ -3100,12 +3088,12 @@ namespace
         const std::map<std::wstring, int>& unitSkillsForPrereq =
           (skillsIter != originSkillsMap.end()) ? skillsIter->second
           : (fallbackSkillsPtr ? *fallbackSkillsPtr : emptySkills);
-        if (!hasStudyPrerequisites(appData, unitSkillsForPrereq, *studiedSkill))
+        if (studiedSkill && !hasStudyPrerequisites(appData, unitSkillsForPrereq, *studiedSkill))
         {
           return;
         }
 
-        const int studyCost = (std::max)(0, resolveStudyCostPerManMonth(*studiedSkill));
+        const int studyCost = (std::max)(0, studySkill.studyCost);
         if (studyCost > 0)
         {
           const int totalCost = manCount * studyCost;
@@ -3139,7 +3127,7 @@ namespace
         if (skillsIter != originSkillsMap.end())
         {
           std::map<std::wstring, int>& unitSkills = skillsIter->second;
-          const std::wstring studiedSkillToken = studiedSkill->getIdentifierToken();
+          const std::wstring& studiedSkillToken = studySkill.token;
           const std::wstring normalizedStudiedSkillToken = StringUtils::normalizeToken(studiedSkillToken);
           std::wstring targetSkillToken = studiedSkillToken;
           for (const auto& [existingSkillToken, existingDays] : unitSkills)
@@ -3272,11 +3260,10 @@ namespace
             StudyCommand studyCmd;
             if (tryParseStudyCommand(order.getFullOrderText(), studyCmd))
             {
-              const Skill* skill =
-                appData.skillRepository().findByIdentifier(StringUtils::toUpper(studyCmd.skillToken));
-              if (skill)
+              OrderParsingUtils::StudySkill studySkill;
+              if (OrderParsingUtils::tryResolveStudySkill(appData, studyCmd.skillToken, studySkill))
               {
-                studiedSkillToken = skill->getIdentifierToken();
+                studiedSkillToken = studySkill.token;
               }
               break;
             }

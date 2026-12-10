@@ -21,6 +21,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "Data/AppData.hpp"
+#include "Data/Region.hpp"
 #include "Data/Unit.hpp"
 #include "Data/UnitNew.hpp"
 #include "Function/OrderChecksUtils.hpp"
@@ -110,13 +111,60 @@ public:
   std::vector<UnitNew*> entries;
 };
 
+class RegionMock : public Region
+{
+public:
+  RegionMock() : Region(4, 5, 2, L"plain", L"", false, L"", L"", L"", 0) {}
+  int getXCoordinate() const override { return 4; }
+  int getYCoordinate() const override { return 5; }
+  int getZCoordinate() const override { return 2; }
+};
+
+class RegionRepositoryMock : public RegionRepository
+{
+public:
+  const Region* findByCoordinates(int x, int y, int z) const override
+  {
+    return x == region.getXCoordinate() && y == region.getYCoordinate() && z == region.getZCoordinate()
+      ? &region : nullptr;
+  }
+
+  RegionMock region;
+};
+
+class UnitMock : public Unit
+{
+public:
+  explicit UnitMock(int number)
+    : Unit(number, L"Test Unit", 1, 0, number, 0, 1, {}, 0, 0, 0, 0, 0, {}, 6, 10),
+      number_(number) {}
+  int getUnitNumber() const override { return number_; }
+
+private:
+  int number_;
+};
+
+class UnitNewMock : public UnitNew
+{
+public:
+  UnitNewMock(int number, int x, int y, int z)
+    : UnitNew(number, L"Test New Unit", 0, x, y, z, UnitFlags{}, {},
+              0, 0, 0, 0, 0, {}, 6, 10, 1),
+      number_(number) {}
+  int getUnitNumber() const override { return number_; }
+  int getFactionNumber() const override { return 1; }
+
+private:
+  int number_;
+};
+
 struct OrderChecksUtilsFixture
 {
   ReportRepositoryMock reports;
   EmptyRepositoryMock<FactionRepository> factions;
   EmptyRepositoryMock<ItemRepository> items;
   EmptyRepositoryMock<SkillRepository> skills;
-  EmptyRepositoryMock<RegionRepository> regions;
+  RegionRepositoryMock regions;
   UnitRepositoryMock units;
   UnitNewRepositoryMock newUnits;
   EmptyRepositoryMock<BattleRepository> battles;
@@ -144,27 +192,16 @@ struct OrderChecksUtilsFixture
 
   Unit& createUnit(int unitNumber)
   {
-    auto unit = std::make_unique<Unit>(
-      unitNumber, L"Test Unit", 1, 0, unitNumber, 0, 1,
-      std::map<std::wstring, int>{},
-      0, 0, 0, 0, 0,
-      std::map<std::wstring, int>{},
-      6, 10);
+    auto unit = std::make_unique<UnitMock>(unitNumber);
     Unit* result = unit.get();
     ownedUnits.push_back(std::move(unit));
     units.entries.push_back(result);
     return *result;
   }
 
-  UnitNew& createNewUnit(int unitNumber)
+  UnitNew& createNewUnit(int unitNumber, int x = 4, int y = 5, int z = 2)
   {
-    auto unit = std::make_unique<UnitNew>(
-      unitNumber, L"Test New Unit", 0, unitNumber, 0, 1,
-      UnitFlags{},
-      std::map<std::wstring, int>{},
-      0, 0, 0, 0, 0,
-      std::map<std::wstring, int>{},
-      6, 10, 1);
+    auto unit = std::make_unique<UnitNewMock>(unitNumber, x, y, z);
     UnitNew* result = unit.get();
     ownedNewUnits.push_back(std::move(unit));
     newUnits.entries.push_back(result);
@@ -231,7 +268,7 @@ TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils skips selected-unit 
   CHECK(detailsUpdateCount == 0);
 }
 
-TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils previous warning selection sorts units and encodes new units", "[OrderChecksUtils]")
+TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils previous warning selection sorts units and preserves NEW identity", "[OrderChecksUtils]")
 {
   for (int unitNumber : { 30, 10, 20 })
   {
@@ -239,23 +276,31 @@ TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils previous warning sel
   }
   createNewUnit(15).addWarning(L"warning");
 
-  const int selectedUnitNumber =
-    OrderChecksUtils::selectPreviousWarningUnitNumber(appData, 20, false);
+  const auto selectedUnit = OrderChecksUtils::selectPreviousWarningUnit(appData, {20});
 
-  CHECK(selectedUnitNumber == -15);
+  REQUIRE(selectedUnit.has_value());
+  CHECK(selectedUnit->unitNumber == 15);
+  CHECK(selectedUnit->isNewUnit);
+  CHECK(selectedUnit->xCoordinate == 4);
+  CHECK(selectedUnit->yCoordinate == 5);
+  CHECK(selectedUnit->zCoordinate == 2);
 }
 
-TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils next warning selection sorts units and encodes new units", "[OrderChecksUtils]")
+TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils next warning selection sorts units and preserves NEW identity", "[OrderChecksUtils]")
 {
   createUnit(30).addWarning(L"warning");
   createUnit(10).addWarning(L"warning");
   createUnit(20).addWarning(L"warning");
   createNewUnit(15).addWarning(L"warning");
 
-  const int selectedUnitNumber =
-    OrderChecksUtils::selectNextWarningUnitNumber(appData, 10, false);
+  const auto selectedUnit = OrderChecksUtils::selectNextWarningUnit(appData, {10});
 
-  CHECK(selectedUnitNumber == -15);
+  REQUIRE(selectedUnit.has_value());
+  CHECK(selectedUnit->unitNumber == 15);
+  CHECK(selectedUnit->isNewUnit);
+  CHECK(selectedUnit->xCoordinate == 4);
+  CHECK(selectedUnit->yCoordinate == 5);
+  CHECK(selectedUnit->zCoordinate == 2);
 }
 
 TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils previous warning selection wraps from the first regular unit", "[OrderChecksUtils]")
@@ -263,10 +308,11 @@ TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils previous warning sel
   createUnit(10).addWarning(L"warning");
   createUnit(20).addWarning(L"warning");
 
-  const int selectedUnitNumber =
-    OrderChecksUtils::selectPreviousWarningUnitNumber(appData, 10, false);
+  const auto selectedUnit = OrderChecksUtils::selectPreviousWarningUnit(appData, {10});
 
-  CHECK(selectedUnitNumber == 20);
+  REQUIRE(selectedUnit.has_value());
+  CHECK(selectedUnit->unitNumber == 20);
+  CHECK_FALSE(selectedUnit->isNewUnit);
 }
 
 TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils next warning selection wraps from the last regular unit", "[OrderChecksUtils]")
@@ -274,10 +320,11 @@ TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils next warning selecti
   createUnit(10).addWarning(L"warning");
   createUnit(20).addWarning(L"warning");
 
-  const int selectedUnitNumber =
-    OrderChecksUtils::selectNextWarningUnitNumber(appData, 20, false);
+  const auto selectedUnit = OrderChecksUtils::selectNextWarningUnit(appData, {20});
 
-  CHECK(selectedUnitNumber == 10);
+  REQUIRE(selectedUnit.has_value());
+  CHECK(selectedUnit->unitNumber == 10);
+  CHECK_FALSE(selectedUnit->isNewUnit);
 }
 
 TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning selection recognizes a selected new unit", "[OrderChecksUtils]")
@@ -286,13 +333,14 @@ TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning selection re
   createNewUnit(15).addWarning(L"warning");
   createUnit(20).addWarning(L"warning");
 
-  const int previousUnitNumber =
-    OrderChecksUtils::selectPreviousWarningUnitNumber(appData, 15, true);
-  const int nextUnitNumber =
-    OrderChecksUtils::selectNextWarningUnitNumber(appData, 15, true);
+  const UnitSearchUtils::UnitSelectionTarget selected {15, true, 4, 5, 2};
+  const auto previousUnit = OrderChecksUtils::selectPreviousWarningUnit(appData, selected);
+  const auto nextUnit = OrderChecksUtils::selectNextWarningUnit(appData, selected);
 
-  CHECK(previousUnitNumber == 10);
-  CHECK(nextUnitNumber == 20);
+  REQUIRE(previousUnit.has_value());
+  REQUIRE(nextUnit.has_value());
+  CHECK(previousUnit->unitNumber == 10);
+  CHECK(nextUnit->unitNumber == 20);
 }
 
 TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning selection wraps around an unlisted selected unit", "[OrderChecksUtils]")
@@ -300,24 +348,97 @@ TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning selection wr
   createUnit(10).addWarning(L"warning");
   createUnit(20).addWarning(L"warning");
 
-  const int previousUnitNumber =
-    OrderChecksUtils::selectPreviousWarningUnitNumber(appData, 99, false);
-  const int nextUnitNumber =
-    OrderChecksUtils::selectNextWarningUnitNumber(appData, 99, false);
+  const auto previousUnit = OrderChecksUtils::selectPreviousWarningUnit(appData, {99});
+  const auto nextUnit = OrderChecksUtils::selectNextWarningUnit(appData, {99});
 
-  CHECK(previousUnitNumber == 20);
-  CHECK(nextUnitNumber == 10);
+  REQUIRE(previousUnit.has_value());
+  REQUIRE(nextUnit.has_value());
+  CHECK(previousUnit->unitNumber == 20);
+  CHECK(nextUnit->unitNumber == 10);
 }
 
-TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning selection returns zero when there are no warnings", "[OrderChecksUtils]")
+TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning selection returns no target when there are no warnings", "[OrderChecksUtils]")
 {
   createUnit(10);
 
-  const int previousUnitNumber =
-    OrderChecksUtils::selectPreviousWarningUnitNumber(appData, 10, false);
-  const int nextUnitNumber =
-    OrderChecksUtils::selectNextWarningUnitNumber(appData, 10, false);
+  const auto previousUnit = OrderChecksUtils::selectPreviousWarningUnit(appData, {10});
+  const auto nextUnit = OrderChecksUtils::selectNextWarningUnit(appData, {10});
 
-  CHECK(previousUnitNumber == 0);
-  CHECK(nextUnitNumber == 0);
+  CHECK_FALSE(previousUnit.has_value());
+  CHECK_FALSE(nextUnit.has_value());
+}
+
+TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils NEW warning navigation ignores an unwarned regular unit with the same number", "[OrderChecksUtils]")
+{
+  createUnit(15);
+  createNewUnit(15).addWarning(L"warning");
+
+  const auto target = OrderChecksUtils::selectNextWarningUnit(appData, {});
+
+  REQUIRE(target.has_value());
+  CHECK(target->isNewUnit);
+  UnitSearchUtils::UnitSelectionContext context;
+  const bool found = UnitSearchUtils::tryBuildUnitSelectionContext(appData, *target, context);
+  REQUIRE(found);
+  CHECK(context.unitNumber == 15);
+  CHECK(context.xCoordinate == 4);
+  CHECK(context.yCoordinate == 5);
+  CHECK(context.zCoordinate == 2);
+  CHECK(context.region == &regions.region);
+}
+
+TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning navigation retains regular and NEW warnings sharing a number", "[OrderChecksUtils]")
+{
+  createUnit(15).addWarning(L"regular warning");
+  createNewUnit(15).addWarning(L"new warning");
+
+  const auto nextUnit = OrderChecksUtils::selectNextWarningUnit(appData, {15});
+  const auto previousUnit = OrderChecksUtils::selectPreviousWarningUnit(appData, {15, true, 4, 5, 2});
+
+  REQUIRE(nextUnit.has_value());
+  REQUIRE(previousUnit.has_value());
+  CHECK(nextUnit->unitNumber == 15);
+  CHECK(nextUnit->isNewUnit);
+  CHECK(previousUnit->unitNumber == 15);
+  CHECK_FALSE(previousUnit->isNewUnit);
+}
+
+TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning navigation distinguishes NEW numbers reused in different regions", "[OrderChecksUtils]")
+{
+  createNewUnit(15, 4, 5, 2).addWarning(L"first warning");
+  createNewUnit(15, 8, 9, 2).addWarning(L"second warning");
+
+  const auto nextUnit = OrderChecksUtils::selectNextWarningUnit(appData, {15, true, 4, 5, 2});
+  const auto previousUnit = OrderChecksUtils::selectPreviousWarningUnit(appData, {15, true, 8, 9, 2});
+
+  REQUIRE(nextUnit.has_value());
+  REQUIRE(previousUnit.has_value());
+  CHECK(nextUnit->xCoordinate == 8);
+  CHECK(nextUnit->yCoordinate == 9);
+  CHECK(previousUnit->xCoordinate == 4);
+  CHECK(previousUnit->yCoordinate == 5);
+}
+
+TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning navigation distinguishes NEW numbers reused on different levels", "[OrderChecksUtils]")
+{
+  createNewUnit(15, 4, 5, 2).addWarning(L"first warning");
+  createNewUnit(15, 4, 5, 3).addWarning(L"second warning");
+
+  const auto nextUnit = OrderChecksUtils::selectNextWarningUnit(appData, {15, true, 4, 5, 2});
+
+  REQUIRE(nextUnit.has_value());
+  CHECK(nextUnit->zCoordinate == 3);
+}
+
+TEST_CASE_METHOD(OrderChecksUtilsFixture, "OrderChecksUtils warning navigation visits each unit once despite multiple warnings", "[OrderChecksUtils]")
+{
+  auto& unit = createNewUnit(15);
+  unit.addWarning(L"first warning");
+  unit.addWarning(L"second warning");
+  createUnit(20).addWarning(L"next unit");
+
+  const auto nextUnit = OrderChecksUtils::selectNextWarningUnit(appData, {15, true, 4, 5, 2});
+
+  REQUIRE(nextUnit.has_value());
+  CHECK(nextUnit->unitNumber == 20);
 }

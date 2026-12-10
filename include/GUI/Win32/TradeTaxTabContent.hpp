@@ -33,6 +33,7 @@
 #include <vector>
 
 class AppData;
+class AppConfig;
 
 class TradeTaxTabContent
 {
@@ -45,7 +46,7 @@ public:
   TradeTaxTabContent(TradeTaxTabContent&&) = delete;
   TradeTaxTabContent& operator=(TradeTaxTabContent&&) = delete;
 
-  bool create(HWND parentWindow, HINSTANCE instance, AppData& appData);
+  bool create(HWND parentWindow, HINSTANCE instance, AppData& appData, const AppConfig& appConfig);
   void resize(const RECT& displayRect);
   void setVisible(bool visible);
   void refresh();
@@ -61,13 +62,16 @@ private:
   {
     Tax,
     Resources,
+    Maintenance,
   };
 
   AppData* appData_ { nullptr };
+  const AppConfig* appConfig_ { nullptr };
   HWND panel_ { nullptr };
   HWND summaryLabel_ { nullptr };
   HWND taxButton_ { nullptr };
   HWND resourcesButton_ { nullptr };
+  HWND maintenanceButton_ { nullptr };
   HWND list_ { nullptr };
   HWND reportSummary_ { nullptr };
   HWND reportUnitsLabel_ { nullptr };
@@ -89,6 +93,7 @@ private:
   void layout();
   void populateTaxRows();
   void populateResourceRows();
+  void populateMaintenanceRows();
   void setMode(Mode mode);
   bool drawModeButton(const DRAWITEMSTRUCT& drawItem) const;
   static LRESULT CALLBACK panelSubclassProc(HWND hwnd,

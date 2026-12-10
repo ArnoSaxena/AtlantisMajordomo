@@ -28,6 +28,8 @@
 #include <string>
 #include <vector>
 
+class AppData;
+
 /**
 * @brief Data model for a unit entity.
 *
@@ -75,6 +77,9 @@ public:
   const UnitFlags& getFlagsAfterOrders() const;
   virtual const std::map<std::wstring, int>& getItems() const;
   const std::map<std::wstring, int>& getItemsAfterOrders() const;
+  // SAIL uses ship speed; other orders use post-order men and mounts.
+  virtual int getMoves() const;
+  int getMoves(const AppData& appData) const;
   virtual int getWeight() const;
   virtual int getCapacityWalk() const;
   virtual int getCapacityRide() const;

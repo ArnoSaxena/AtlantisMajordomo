@@ -67,10 +67,10 @@ public:
     bool centerOnRegion(int regionX, int regionY);
     void setMovePathOverlay(const std::vector<std::pair<int, int>>& coordinates,
                             bool isSail,
-                            bool hasNegativeCapacity,
-                            bool sailRouteInvalid);
+                            const std::vector<MapUtils::MoveStepState>& stepStates);
     void clearMovePathOverlay();
     int normalizeMapX(int x) const;
+    const std::optional<MapUtils::HorizontalWrap>& horizontalWrap() const { return horizontalWrap_; }
 
     const std::vector<int>& availableZLevels() const { return availableZLevels_; }
     int selectedZ() const { return selectedZ_; }
@@ -151,6 +151,5 @@ private:
 
     std::vector<std::pair<int, int>> movePathCoordinates_;
     bool movePathIsSail_ { false };
-    bool movePathHasNegativeCapacity_ { false };
-    bool movePathSailRouteInvalid_ { false };
+    std::vector<MapUtils::MoveStepState> movePathStepStates_;
 };

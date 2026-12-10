@@ -27,6 +27,9 @@
 #include <utility>
 #include <vector>
 
+class AppConfig;
+class StructureRepository;
+
 /**
 * @brief Data model for a region entity.
 */
@@ -78,6 +81,14 @@ public:
   virtual int getMonth() const;
   virtual int getYear() const;
   virtual const std::wstring& getRegionType() const;
+  // Sailing always costs 1; on land, -1 means the terrain cost is not configured.
+  virtual int getMovementCost(bool sailing = false) const;
+  int getMovementCost(const AppConfig& config, bool sailing = false) const;
+  // Entry from an origin includes the discount for connecting roads at both ends.
+  int getMovementCost(const Region& origin, bool sailing = false) const;
+  int getMovementCost(const Region& origin, const AppConfig& config,
+                      const StructureRepository& structures, bool sailing = false,
+                      long long xWrapWidth = 0) const;
   virtual const std::wstring& getProvinceName() const;
   virtual bool getContainsSettlement() const;
   virtual const std::wstring& getSettlementName() const;
@@ -93,7 +104,7 @@ public:
   int getEntertainmentAfterOrders() const;
   virtual bool getVisited() const;
   virtual const std::vector<std::wstring>& getExitDirections() const;
-  bool isOcean() const;
+  bool isWater() const;
   virtual const std::map<std::wstring, int> &getResources() const;
   const std::map<std::wstring, int>& getResourcesAfterOrders() const;
   virtual const std::map<std::wstring, std::pair<int, int>>& getWanted() const;

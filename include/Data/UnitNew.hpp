@@ -28,6 +28,8 @@
 #include <string>
 #include <vector>
 
+class AppData;
+
 /**
 * @brief Data model for a new created unit entity.
 *
@@ -72,7 +74,7 @@ public:
   virtual int getUnitNumber() const;
   virtual const std::wstring& getUnitName() const;
   const std::wstring& getUnitNameAfterOrders() const;
-  int getFactionNumber() const;
+  virtual int getFactionNumber() const;
   virtual int getStructureId() const;
   virtual int getFutureStructureId() const;
   virtual int getXCoordinate() const;
@@ -82,6 +84,9 @@ public:
   const UnitFlags& getFlagsAfterOrders() const;
   virtual const std::map<std::wstring, int>& getItems() const;
   const std::map<std::wstring, int>& getItemsAfterOrders() const;
+  // SAIL in this unit's FORM block uses ship speed, not men or mounts.
+  virtual int getMoves() const;
+  int getMoves(const AppData& appData) const;
   virtual int getWeight() const;
   virtual int getCapacityWalk() const;
   virtual int getCapacityRide() const;

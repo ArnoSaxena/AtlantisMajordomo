@@ -22,6 +22,7 @@
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
 #include "Data/AppData.hpp"
 #include "Data/UnitNew.hpp"
+#include "Function/UnitCapacityUtils.hpp"
 
 #include <utility>
 
@@ -135,6 +136,16 @@ const std::map<std::wstring, int>& UnitNew::getItems() const
 const std::map<std::wstring, int>& UnitNew::getItemsAfterOrders() const
 {
   return itemsAfterOrders_;
+}
+
+int UnitNew::getMoves() const
+{
+  return getMoves(AppData::getInstance());
+}
+
+int UnitNew::getMoves(const AppData& appData) const
+{
+  return UnitCapacityUtils::getUnitMoves(*this, appData);
 }
 
 int UnitNew::getWeight() const

@@ -27,6 +27,7 @@
 #include "Function/TradeTaxUtils.hpp"
 
 class AppData;
+class AppConfig;
 class QButtonGroup;
 class QLabel;
 class QPushButton;
@@ -38,7 +39,7 @@ class TradeTaxTabContentQt : public QWidget
     Q_OBJECT
 
 public:
-    explicit TradeTaxTabContentQt(AppData& appData, QWidget* parent = nullptr);
+    explicit TradeTaxTabContentQt(AppData& appData, const AppConfig& appConfig, QWidget* parent = nullptr);
     ~TradeTaxTabContentQt() override = default;
 
     TradeTaxTabContentQt(const TradeTaxTabContentQt&) = delete;
@@ -57,6 +58,7 @@ private:
     {
         Tax,
         Resources,
+        Maintenance,
     };
 
     void setMode(Mode mode);
@@ -65,13 +67,16 @@ private:
     void updateTaxReport();
     void populateTaxRows();
     void populateResourceRows();
+    void populateMaintenanceRows();
     void setRowBackground(int row, TradeTaxUtils::RowSeverity severity);
 
     AppData* appData_ { nullptr };
+    const AppConfig* appConfig_ { nullptr };
     QLabel* summaryLabel_ { nullptr };
     QButtonGroup* buttonGroup_ { nullptr };
     QPushButton* taxButton_ { nullptr };
     QPushButton* resourcesButton_ { nullptr };
+    QPushButton* maintenanceButton_ { nullptr };
     QTableWidget* table_ { nullptr };
     TaxReportViewQt* reportView_ { nullptr };
     std::vector<TradeTaxUtils::TaxingUnitRow> reportRows_;

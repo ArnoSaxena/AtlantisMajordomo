@@ -114,7 +114,7 @@ public:
   * @param[in] year Report year.
   * @return true when unit is damaged in at least one battle for that period.
   */
-  bool isUnitDamagedInAnyBattleForPeriod(int unitId, int month, int year) const;
+  virtual bool isUnitDamagedInAnyBattleForPeriod(int unitId, int month, int year) const;
 
   /**
   * @brief Checks whether unit id appears in any participant list for a period.
@@ -123,7 +123,7 @@ public:
   * @param[in] year Report year.
   * @return true when unit is a participant in at least one battle for that period.
   */
-  bool isParticipantInAnyBattleForPeriod(int unitId, int month, int year) const;
+  virtual bool isParticipantInAnyBattleForPeriod(int unitId, int month, int year) const;
 
   /** @brief Removes all stored battles. */
   virtual void clear();

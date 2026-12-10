@@ -22,7 +22,10 @@
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
 #pragma once
 
+#include "Function/UnitSearchUtils.hpp"
+
 #include <functional>
+#include <optional>
 
 class AppData;
 
@@ -35,6 +38,8 @@ void runOrderChecksForMainFaction(AppData& appData,
                                   const std::function<void()>& updateWarningsSummary,
                                   const std::function<void(int)>& updateSelectedUnitDetails);
 
-int selectPreviousWarningUnitNumber(const AppData& appData, int selectedUnitNumber, bool selectedUnitIsNew);
-int selectNextWarningUnitNumber(const AppData& appData, int selectedUnitNumber, bool selectedUnitIsNew);
+std::optional<UnitSearchUtils::UnitSelectionTarget> selectPreviousWarningUnit(
+  const AppData& appData, const UnitSearchUtils::UnitSelectionTarget& selectedUnit);
+std::optional<UnitSearchUtils::UnitSelectionTarget> selectNextWarningUnit(
+  const AppData& appData, const UnitSearchUtils::UnitSelectionTarget& selectedUnit);
 }

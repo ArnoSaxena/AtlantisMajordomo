@@ -20,9 +20,425 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <map>
 #include <vector>
+#include <memory>
+#include "Data/AppData.hpp"
+#include "Data/Faction.hpp"
+#include "Data/StructInfo.hpp"
+#include "Data/StructInfoRepository.hpp"
 #include "Function/MapUtils.hpp"
 #include "Data/Structure.hpp"
+#include "Data/Unit.hpp"
+#include "Data/UnitRepository.hpp"
+
+namespace
+{
+struct MarkerFactionMock : Faction
+{
+  explicit MarkerFactionMock(int numberValue = 12)
+    : Faction(numberValue, L"Main", true), number(numberValue) {}
+
+  int getFactionNumber() const override { return number; }
+  Attitude getDefaultAttitude() const override { return defaultAttitude; }
+  const std::map<int, Attitude>& getDeclaredAttitudes() const override { return attitudes; }
+
+  int number;
+  Attitude defaultAttitude { Attitude::Neutral };
+  std::map<int, Attitude> attitudes;
+};
+
+struct AttitudeMarkerUnitMock : Unit
+{
+  explicit AttitudeMarkerUnitMock(int factionValue)
+    : Unit(0, L"", 0, 0, 0, 0, 0, {}, 0, 0, 0, 0, 0, {}, 0, 0),
+      faction(factionValue) {}
+
+  int getFactionNumber() const override { return faction; }
+  int getXCoordinate() const override { return x; }
+  int getYCoordinate() const override { return 20; }
+  int getZCoordinate() const override { return 1; }
+
+  int faction;
+  int x { 10 };
+};
+
+struct AttitudeMarkerUnitRepositoryMock : UnitRepository
+{
+  std::size_t size() const override { return units.size(); }
+  const Unit& at(std::size_t index) const override { return units.at(index); }
+
+  std::vector<AttitudeMarkerUnitMock> units;
+};
+
+struct MarkerAttitudeFixture
+{
+  MapUtils::RegionUnitMarkerType marker() const
+  {
+    return MapUtils::resolveRegionUnitMarkerType(units, 10, 20, 1, &mainFaction, 2);
+  }
+
+  MarkerFactionMock mainFaction;
+  AttitudeMarkerUnitRepositoryMock units;
+};
+
+struct MarkerUnitRepositoryMock : UnitRepository
+{
+  std::size_t size() const override { return units.size(); }
+  const Unit& at(std::size_t index) const override { return units.at(index); }
+
+  std::vector<Unit> units;
+};
+
+struct MarkerStructInfoRepositoryMock : StructInfoRepository
+{
+  const StructInfo* findByType(const std::wstring& structureType) const override
+  {
+    for (const StructInfo& info : entries)
+    {
+      if (info.getStructureType() == structureType)
+      {
+        return &info;
+      }
+    }
+    return nullptr;
+  }
+
+  std::vector<StructInfo> entries;
+};
+
+template<typename Repository>
+struct PathUnusedRepositoryMock : Repository {};
+
+struct PathRegionMock : Region
+{
+  PathRegionMock(int x, int y, std::wstring terrain)
+    : Region(x, y, 1, terrain, L"", false, L"", L"", L"", 0),
+      terrain(std::move(terrain)) {}
+  const std::wstring& getRegionType() const override { return terrain; }
+  std::wstring terrain;
+};
+
+struct PathRegionRepositoryMock : RegionRepository
+{
+  void addRegion(int x, int y, std::wstring terrain)
+  {
+    regions.push_back(std::make_unique<PathRegionMock>(x, y, std::move(terrain)));
+  }
+  const Region* findByCoordinates(int x, int y, int z) const override
+  {
+    for (const auto& region : regions)
+      if (region->getXCoordinate() == x && region->getYCoordinate() == y && z == 1)
+        return region.get();
+    return nullptr;
+  }
+  std::vector<std::unique_ptr<PathRegionMock>> regions;
+};
+
+struct PathRoadMock : Structure
+{
+  PathRoadMock(int x, int y, std::wstring type)
+    : Structure(1, x, y, 1, type, L"", false, 0, 0), type(std::move(type)) {}
+  const std::wstring& getStructureType() const override { return type; }
+  std::wstring type;
+};
+
+struct PathStructureRepositoryMock : StructureRepository
+{
+  void addRoad(int x, int y, std::wstring type) { roads.emplace_back(x, y, std::move(type)); }
+  std::size_t size() const override { return roads.size(); }
+  const Structure& at(std::size_t index) const override { return roads.at(index); }
+  std::vector<PathRoadMock> roads;
+};
+
+struct PathBudgetFixture
+{
+  PathUnusedRepositoryMock<ReportRepository> reports;
+  PathUnusedRepositoryMock<FactionRepository> factions;
+  PathUnusedRepositoryMock<ItemRepository> items;
+  PathUnusedRepositoryMock<SkillRepository> skills;
+  PathRegionRepositoryMock regions;
+  PathUnusedRepositoryMock<UnitRepository> units;
+  PathUnusedRepositoryMock<UnitNewRepository> newUnits;
+  PathUnusedRepositoryMock<BattleRepository> battles;
+  PathUnusedRepositoryMock<EventRepository> events;
+  PathStructureRepositoryMock structures;
+  PathUnusedRepositoryMock<StructInfoRepository> structureInfo;
+  PathUnusedRepositoryMock<OrderRepository> orders;
+  AppData appData { AppData::Repositories {
+    reports, factions, items, skills, regions, units, newUnits,
+    battles, events, structures, structureInfo, orders
+  } };
+  MapUtils::UnitMovePath path { { {0, 6}, {0, 4}, {0, 2}, {0, 0} }, false };
+
+  std::vector<MapUtils::MoveStepState> evaluate(int points, bool canSwim = true,
+                                              bool overloaded = false, bool flyingShip = false) const
+  {
+    return MapUtils::evaluateMovePath(path, 1, points, canSwim, appData, std::nullopt, overloaded, flyingShip);
+  }
+};
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "Movement arrows spend destination costs and allow an exact budget", "[MapUtils][MovementBudget]")
+{
+  regions.addRegion(0, 6, L"plain");
+  regions.addRegion(0, 4, L"forest");
+  regions.addRegion(0, 2, L"plain");
+  regions.addRegion(0, 0, L"plain");
+
+  const auto states = evaluate(3);
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Reachable,
+                               MapUtils::MoveStepState::Unreachable };
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "An unaffordable step makes later cheap steps unreachable", "[MapUtils][MovementBudget]")
+{
+  regions.addRegion(0, 4, L"forest");
+  regions.addRegion(0, 2, L"plain");
+  regions.addRegion(0, 0, L"plain");
+
+  const auto states = evaluate(1);
+  const std::vector expected(3, MapUtils::MoveStepState::Unreachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "Connecting roads extend the affordable movement path", "[MapUtils][MovementBudget]")
+{
+  appData.appConfig().setRegionMovementCost(L"forest", 3);
+  regions.addRegion(0, 6, L"plain");
+  regions.addRegion(0, 4, L"forest");
+  regions.addRegion(0, 2, L"forest");
+  structures.addRoad(0, 6, L"Road N");
+  structures.addRoad(0, 4, L"Road S");
+
+  const auto states = evaluate(2);
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Unreachable,
+                               MapUtils::MoveStepState::Unreachable };
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "Unknown terrain cost makes the remaining movement path unknown", "[MapUtils][MovementBudget]")
+{
+  regions.addRegion(0, 4, L"plain");
+  regions.addRegion(0, 2, L"crystal");
+  regions.addRegion(0, 0, L"plain");
+
+  const auto states = evaluate(10);
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Unknown,
+                               MapUtils::MoveStepState::Unknown };
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A missing region makes the remaining movement path unknown", "[MapUtils][MovementBudget]")
+{
+  regions.addRegion(0, 2, L"plain");
+  regions.addRegion(0, 0, L"plain");
+
+  const auto states = evaluate(10);
+  const std::vector expected(3, MapUtils::MoveStepState::Unknown);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "Overloading overrides unknown movement information", "[MapUtils][MovementBudget]")
+{
+  const auto states = evaluate(10, true, true);
+  const std::vector expected(3, MapUtils::MoveStepState::Unreachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "Sailing spends one point per step regardless of terrain cost settings", "[MapUtils][MovementBudget]")
+{
+  path.isSail = true;
+  appData.appConfig().setRegionMovementCost(L"ocean", -1);
+  regions.addRegion(0, 6, L"ocean");
+  regions.addRegion(0, 4, L"ocean");
+  regions.addRegion(0, 2, L"ocean");
+  regions.addRegion(0, 0, L"ocean");
+
+  const auto states = evaluate(2, false);
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Reachable,
+                               MapUtils::MoveStepState::Unreachable };
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A non-flying ship cannot sail between land regions", "[MapUtils][SailRoute]")
+{
+  path = { { {0, 6}, {0, 4} }, true };
+  regions.addRegion(0, 6, L"plain");
+  regions.addRegion(0, 4, L"forest");
+  const auto states = evaluate(10);
+  const std::vector expected(1, MapUtils::MoveStepState::Unreachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A ship starting on land can leave through any water border", "[MapUtils][SailRoute]")
+{
+  path = { { {0, 6}, {1, 5} }, true };
+  regions.addRegion(0, 6, L"plain");
+  regions.addRegion(1, 5, L"lake");
+  const auto states = evaluate(1);
+  const std::vector expected(1, MapUtils::MoveStepState::Reachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A ship can end its sailing order on land", "[MapUtils][SailRoute]")
+{
+  path = { { {0, 6}, {0, 4} }, true };
+  regions.addRegion(0, 6, L"ocean");
+  regions.addRegion(0, 4, L"plain");
+  const auto states = evaluate(1);
+  const std::vector expected(1, MapUtils::MoveStepState::Reachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A ship can leave land through the border it just entered", "[MapUtils][SailRoute]")
+{
+  path = { { {0, 6}, {0, 4}, {0, 6} }, true };
+  regions.addRegion(0, 6, L"ocean");
+  regions.addRegion(0, 4, L"plain");
+  const auto states = evaluate(2);
+  const std::vector expected(2, MapUtils::MoveStepState::Reachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A ship cannot cross land between different water borders", "[MapUtils][SailRoute]")
+{
+  path = { { {0, 6}, {0, 4}, {1, 3}, {1, 1} }, true };
+  regions.addRegion(0, 6, L"ocean");
+  regions.addRegion(0, 4, L"plain");
+  regions.addRegion(1, 3, L"lake");
+  regions.addRegion(1, 1, L"ocean");
+  const auto states = evaluate(10);
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Unreachable,
+                               MapUtils::MoveStepState::Unreachable };
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A flying ship can sail directly between land regions", "[MapUtils][SailRoute]")
+{
+  path = { { {0, 6}, {0, 4} }, true };
+  regions.addRegion(0, 6, L"plain");
+  regions.addRegion(0, 4, L"forest");
+  const auto states = evaluate(1, false, false, true);
+  const std::vector expected(1, MapUtils::MoveStepState::Reachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A flying ship can cross a coastal land region", "[MapUtils][SailRoute]")
+{
+  path = { { {0, 6}, {0, 4}, {1, 3} }, true };
+  regions.addRegion(0, 6, L"ocean");
+  regions.addRegion(0, 4, L"plain");
+  regions.addRegion(1, 3, L"lake");
+  const auto states = evaluate(2, false, false, true);
+  const std::vector expected(2, MapUtils::MoveStepState::Reachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "Unknown sailing regions make the remaining route gray", "[MapUtils][SailRoute]")
+{
+  path.isSail = true;
+  regions.addRegion(0, 6, L"ocean");
+  regions.addRegion(0, 4, L"ocean");
+  regions.addRegion(0, 0, L"ocean");
+  const auto states = evaluate(10);
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Unknown,
+                               MapUtils::MoveStepState::Unknown };
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "Flying ships must still afford each sailing step", "[MapUtils][SailRoute]")
+{
+  path = { { {0, 6}, {0, 4}, {0, 2} }, true };
+  regions.addRegion(0, 6, L"plain");
+  regions.addRegion(0, 4, L"forest");
+  regions.addRegion(0, 2, L"mountain");
+  const auto states = evaluate(1, false, false, true);
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Unreachable };
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "Sailing must reverse its entry border even when wrapping leads to the same water region", "[MapUtils][SailRoute]")
+{
+  path = { { {1, 3}, {2, 2}, {3, 3} }, true };
+  regions.addRegion(1, 3, L"ocean");
+  regions.addRegion(0, 2, L"plain");
+  const auto states = MapUtils::evaluateMovePath(
+    path, 1, 2, false, appData, MapUtils::HorizontalWrap {0, 1});
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Unreachable };
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A non-swimmer cannot enter ocean after a reachable land step", "[MapUtils][MovementBudget]")
+{
+  regions.addRegion(0, 4, L"plain");
+  regions.addRegion(0, 2, L"ocean");
+  regions.addRegion(0, 0, L"plain");
+
+  const auto states = evaluate(10, false);
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Unreachable,
+                               MapUtils::MoveStepState::Unreachable };
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A non-swimmer cannot enter a lake", "[MapUtils][MovementBudget]")
+{
+  regions.addRegion(0, 4, L"lake");
+
+  const auto states = evaluate(10, false);
+  const std::vector expected(3, MapUtils::MoveStepState::Unreachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "A swimmer can use land movement to enter water", "[MapUtils][MovementBudget]")
+{
+  regions.addRegion(0, 4, L"lake");
+  regions.addRegion(0, 2, L"plain");
+  regions.addRegion(0, 0, L"plain");
+
+  const auto states = evaluate(3);
+  const std::vector expected(3, MapUtils::MoveStepState::Reachable);
+  CHECK(states == expected);
+}
+
+TEST_CASE_METHOD(PathBudgetFixture, "Movement cost lookup and roads work across horizontal wrapping", "[MapUtils][MovementBudget]")
+{
+  path.coordinates = { {5, 5}, {6, 4}, {7, 3} };
+  appData.appConfig().setRegionMovementCost(L"forest", 3);
+  regions.addRegion(5, 5, L"plain");
+  regions.addRegion(0, 4, L"forest");
+  regions.addRegion(1, 3, L"plain");
+  structures.addRoad(5, 5, L"Road NE");
+  structures.addRoad(0, 4, L"Road SW");
+
+  const auto states = MapUtils::evaluateMovePath(
+    path, 1, 2, true, appData, MapUtils::HorizontalWrap {0, 5});
+  const std::vector expected { MapUtils::MoveStepState::Reachable, MapUtils::MoveStepState::Unreachable };
+  CHECK(states == expected);
+}
+
+TEST_CASE("Movement visuals include arrows into unreported hexes", "[MapUtils][MovementBudget]")
+{
+  const std::vector<std::pair<int, int>> path { {0, 2}, {0, 0} };
+  const auto visuals = MapUtils::buildMovePathVisualCoordinates(path, 0, 0, 3, 3, std::nullopt);
+  const auto segments = MapUtils::findMovePathVisualSegments(visuals, path.front(), path.back(), std::nullopt);
+
+  REQUIRE(segments.size() == 1);
+  const auto& endpoint = visuals.at(segments.front().second);
+  CHECK(endpoint.regionX == 0);
+  CHECK(endpoint.regionY == 0);
+}
+
+TEST_CASE("Movement visuals mirror unreported destinations across the map boundary", "[MapUtils][MovementBudget]")
+{
+  const std::vector<std::pair<int, int>> path { {5, 5}, {6, 4} };
+  const MapUtils::HorizontalWrap wrap {0, 5};
+  const auto visuals = MapUtils::buildMovePathVisualCoordinates(path, 0, 5, 3, 3, wrap);
+  const auto segments = MapUtils::findMovePathVisualSegments(visuals, path.front(), path.back(), wrap);
+
+  CHECK(segments.size() == 2);
+}
 
 // Test formatCoordinates function
 TEST_CASE("MapUtils formatCoordinates default z omitted with no spaces")
@@ -529,5 +945,215 @@ TEST_CASE("MapUtils getRoadEndpointForDirection returns different points")
   
   const bool different = north.x != south.x || north.y != south.y;
   CHECK(different);
+}
+
+TEST_CASE("Map faction marker is absent when only main-faction units are present")
+{
+  MarkerFactionMock mainFaction;
+  MarkerUnitRepositoryMock units;
+  units.units.emplace_back(1, L"Main", 12, 0, 10, 20, 1, std::map<std::wstring, int>{},
+                           0, 0, 0, 0, 0, std::map<std::wstring, int>{}, 1, 1);
+
+  const auto marker = MapUtils::resolveRegionUnitMarkerType(units, 10, 20, 1, &mainFaction, 2);
+  CHECK(marker == MapUtils::RegionUnitMarkerType::None);
+}
+
+TEST_CASE("Map faction marker is gray for unknown-affiliation units")
+{
+  MarkerFactionMock mainFaction;
+  MarkerUnitRepositoryMock units;
+  units.units.emplace_back(1, L"Unknown", 0, 0, 10, 20, 1, std::map<std::wstring, int>{},
+                           0, 0, 0, 0, 0, std::map<std::wstring, int>{}, 1, 1);
+
+  const auto marker = MapUtils::resolveRegionUnitMarkerType(units, 10, 20, 1, &mainFaction, 2);
+  CHECK(marker == MapUtils::RegionUnitMarkerType::OtherFaction);
+}
+
+TEST_CASE("Map faction marker is red for the configured creature faction")
+{
+  MarkerFactionMock mainFaction;
+  MarkerUnitRepositoryMock units;
+  units.units.emplace_back(1, L"Creature", 7, 0, 10, 20, 1, std::map<std::wstring, int>{},
+                           0, 0, 0, 0, 0, std::map<std::wstring, int>{}, 1, 1);
+
+  const auto marker = MapUtils::resolveRegionUnitMarkerType(units, 10, 20, 1, &mainFaction, 7);
+  CHECK(marker == MapUtils::RegionUnitMarkerType::HostileFaction);
+}
+
+TEST_CASE("Map faction marker prioritizes red over gray")
+{
+  MarkerFactionMock mainFaction;
+  MarkerUnitRepositoryMock units;
+  units.units.emplace_back(1, L"Other", 5, 0, 10, 20, 1, std::map<std::wstring, int>{},
+                           0, 0, 0, 0, 0, std::map<std::wstring, int>{}, 1, 1);
+  units.units.emplace_back(2, L"Creature", 2, 0, 10, 20, 1, std::map<std::wstring, int>{},
+                           0, 0, 0, 0, 0, std::map<std::wstring, int>{}, 1, 1);
+
+  const auto marker = MapUtils::resolveRegionUnitMarkerType(units, 10, 20, 1, &mainFaction, 2);
+  CHECK(marker == MapUtils::RegionUnitMarkerType::HostileFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker is red for an unfriendly faction")
+{
+  mainFaction.attitudes[5] = Faction::Attitude::Unfriendly;
+  units.units.emplace_back(5);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::HostileFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker is red for a hostile faction")
+{
+  mainFaction.attitudes[5] = Faction::Attitude::Hostile;
+  units.units.emplace_back(5);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::HostileFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker is green for a friendly faction")
+{
+  mainFaction.attitudes[5] = Faction::Attitude::Friendly;
+  units.units.emplace_back(5);
+  units.units.emplace_back(12);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::FriendlyFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker is green for an allied faction")
+{
+  mainFaction.attitudes[5] = Faction::Attitude::Ally;
+  units.units.emplace_back(5);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::FriendlyFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker prioritizes neutral gray over friendly green")
+{
+  mainFaction.attitudes[5] = Faction::Attitude::Friendly;
+  units.units.emplace_back(5);
+  units.units.emplace_back(6);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::OtherFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker prioritizes hostile red over green and gray")
+{
+  mainFaction.attitudes[5] = Faction::Attitude::Friendly;
+  mainFaction.attitudes[7] = Faction::Attitude::Hostile;
+  units.units.emplace_back(5);
+  units.units.emplace_back(6);
+  units.units.emplace_back(7);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::HostileFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker keeps creature red even when its declared attitude is allied")
+{
+  mainFaction.attitudes[2] = Faction::Attitude::Ally;
+  units.units.emplace_back(2);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::HostileFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker uses a friendly default attitude for undeclared factions")
+{
+  mainFaction.defaultAttitude = Faction::Attitude::Friendly;
+  units.units.emplace_back(5);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::FriendlyFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker uses a hostile default attitude for undeclared factions")
+{
+  mainFaction.defaultAttitude = Faction::Attitude::Hostile;
+  units.units.emplace_back(5);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::HostileFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker uses the declared attitude instead of the default")
+{
+  mainFaction.defaultAttitude = Faction::Attitude::Hostile;
+  mainFaction.attitudes[5] = Faction::Attitude::Neutral;
+  units.units.emplace_back(5);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::OtherFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker keeps unknown affiliation gray despite a friendly default")
+{
+  mainFaction.defaultAttitude = Faction::Attitude::Friendly;
+  units.units.emplace_back(0);
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::OtherFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker ignores hostile units in another region")
+{
+  mainFaction.attitudes[5] = Faction::Attitude::Friendly;
+  mainFaction.attitudes[6] = Faction::Attitude::Hostile;
+  units.units.emplace_back(5);
+  units.units.emplace_back(6).x = 11;
+
+  CHECK(marker() == MapUtils::RegionUnitMarkerType::FriendlyFaction);
+}
+
+TEST_CASE_METHOD(MarkerAttitudeFixture, "Map faction marker remains gray without main-faction attitude data")
+{
+  units.units.emplace_back(5);
+
+  const auto result = MapUtils::resolveRegionUnitMarkerType(units, 10, 20, 1, nullptr, 2);
+  CHECK(result == MapUtils::RegionUnitMarkerType::OtherFaction);
+}
+
+TEST_CASE("Map marker data places all three dots inward from their region sides")
+{
+  MarkerFactionMock mainFaction(1);
+  MarkerStructInfoRepositoryMock structInfo;
+  MarkerUnitRepositoryMock units;
+  const std::vector<const Structure*> structures;
+  const auto polygon = MapUtils::buildHexagonPolygon(100, 100, 40);
+
+  const auto markerData = MapUtils::resolveRegionMapMarkerData(
+    10, 20, 1, polygon, POINT { 100, 100 }, structures, structInfo, units,
+    1000, false, 0, 0, &mainFaction, 2);
+
+  const long structureX = markerData.structurePosition.x;
+  const long structureY = markerData.structurePosition.y;
+  const long shipX = markerData.shipPosition.x;
+  const long shipY = markerData.shipPosition.y;
+  const long unitX = markerData.unitPosition.x;
+  const long unitY = markerData.unitPosition.y;
+  CHECK(structureX == 94);
+  CHECK(structureY == 90);
+  CHECK(shipX == 94);
+  CHECK(shipY == 109);
+  CHECK(unitX == 85);
+  CHECK(unitY == 100);
+}
+
+TEST_CASE("Map marker data identifies structures, ships, and creature faction units")
+{
+  MarkerFactionMock mainFaction(1);
+  MarkerStructInfoRepositoryMock structInfo;
+  structInfo.entries.emplace_back(L"boat", 0, 0, true, false);
+  MarkerUnitRepositoryMock units;
+  units.units.emplace_back(1, L"Creature", 2, 0, 10, 20, 1, std::map<std::wstring, int>{},
+                           0, 0, 0, 0, 0, std::map<std::wstring, int>{}, 1, 1);
+  Structure tower(1, 10, 20, 1, L"tower", L"Tower", false, 1, 1);
+  Structure caravanserai(2, 10, 20, 1, L"caravanserai", L"Caravanserai", false, 1, 1);
+  Structure shaft(3, 10, 20, 1, L"shaft", L"Shaft", false, 1, 1);
+  Structure boat(11, 10, 20, 1, L"boat", L"Boat", false, 1, 1);
+  const std::vector<const Structure*> structures { &tower, &caravanserai, &shaft, &boat };
+  const auto polygon = MapUtils::buildHexagonPolygon(100, 100, 40);
+
+  const auto markerData = MapUtils::resolveRegionMapMarkerData(
+    10, 20, 1, polygon, POINT { 100, 100 }, structures, structInfo, units,
+    10, true, 1, 1, &mainFaction, 2);
+
+  CHECK(markerData.hasStructureMarker);
+  CHECK(markerData.hasCaravanserai);
+  CHECK(markerData.hasShaft);
+  CHECK(markerData.hasShip);
+  CHECK(markerData.unitMarkerType == MapUtils::RegionUnitMarkerType::HostileFaction);
 }
 

@@ -22,6 +22,146 @@
 #include <catch2/catch_test_macros.hpp>
 #include "Function/BattleFormattingUtils.hpp"
 #include "Data/Battle.hpp"
+#include "Data/BattleRepository.hpp"
+#include "Data/ReportRepository.hpp"
+
+namespace
+{
+struct IndicatorReportRepositoryMock : ReportRepository
+{
+  bool getLatestPeriod(int& reportMonth, int& reportYear) const override
+  {
+    reportMonth = month;
+    reportYear = year;
+    return hasPeriod;
+  }
+
+  bool hasPeriod { true };
+  int month { 9 };
+  int year { 7 };
+};
+
+struct IndicatorBattleRepositoryMock : BattleRepository
+{
+  bool isParticipantInAnyBattleForPeriod(int unitId, int reportMonth, int reportYear) const override
+  {
+    ++participationQueries;
+    return participant && unitId == unitNumber && reportMonth == month && reportYear == year;
+  }
+
+  bool isUnitDamagedInAnyBattleForPeriod(int unitId, int reportMonth, int reportYear) const override
+  {
+    ++damageQueries;
+    return damaged && unitId == unitNumber && reportMonth == month && reportYear == year;
+  }
+
+  int unitNumber { 42 };
+  int month { 9 };
+  int year { 7 };
+  bool participant { true };
+  bool damaged { true };
+  mutable int participationQueries { 0 };
+  mutable int damageQueries { 0 };
+};
+
+struct UnitBattleIndicatorsFixture
+{
+  IndicatorReportRepositoryMock reports;
+  IndicatorBattleRepositoryMock battles;
+
+  BattleFormattingUtils::UnitBattleIndicators indicators() const
+  {
+    return BattleFormattingUtils::getUnitBattleIndicatorsForLatestReport(reports, battles, 42);
+  }
+};
+}
+
+TEST_CASE_METHOD(UnitBattleIndicatorsFixture, "Unit list shows participation without damage for the latest report", "[BattleIndicators]")
+{
+  battles.damaged = false;
+
+  const auto result = indicators();
+
+  CHECK(result.participation == L"x");
+  CHECK(result.damage.empty());
+}
+
+TEST_CASE_METHOD(UnitBattleIndicatorsFixture, "Unit list shows participation and damage for the latest report", "[BattleIndicators]")
+{
+  const auto result = indicators();
+
+  CHECK(result.participation == L"x");
+  CHECK(result.damage == L"x");
+}
+
+TEST_CASE_METHOD(UnitBattleIndicatorsFixture, "Unit list hides both indicators when only an older month's battle exists", "[BattleIndicators]")
+{
+  battles.month = 8;
+
+  const auto result = indicators();
+
+  CHECK(result.participation.empty());
+  CHECK(result.damage.empty());
+}
+
+TEST_CASE_METHOD(UnitBattleIndicatorsFixture, "Unit list hides previous-year battle indicators after January rollover", "[BattleIndicators]")
+{
+  reports.month = 1;
+  reports.year = 8;
+  battles.month = 12;
+  battles.year = 7;
+
+  const auto result = indicators();
+
+  CHECK(result.participation.empty());
+  CHECK(result.damage.empty());
+}
+
+TEST_CASE_METHOD(UnitBattleIndicatorsFixture, "Unit list hides battle indicators belonging to another unit", "[BattleIndicators]")
+{
+  battles.unitNumber = 43;
+
+  const auto result = indicators();
+
+  CHECK(result.participation.empty());
+  CHECK(result.damage.empty());
+}
+
+TEST_CASE_METHOD(UnitBattleIndicatorsFixture, "Unit list does not query battles without a report period", "[BattleIndicators]")
+{
+  reports.hasPeriod = false;
+
+  const auto result = indicators();
+
+  CHECK(result.participation.empty());
+  CHECK(result.damage.empty());
+  CHECK(battles.participationQueries == 0);
+  CHECK(battles.damageQueries == 0);
+}
+
+TEST_CASE_METHOD(UnitBattleIndicatorsFixture, "Unit list does not query battles for an invalid report month", "[BattleIndicators]")
+{
+  reports.month = 13;
+
+  const auto result = indicators();
+
+  CHECK(result.participation.empty());
+  CHECK(result.damage.empty());
+  CHECK(battles.participationQueries == 0);
+  CHECK(battles.damageQueries == 0);
+}
+
+TEST_CASE_METHOD(UnitBattleIndicatorsFixture, "Unit list does not query battles for an invalid report year", "[BattleIndicators]")
+{
+  reports.year = 0;
+
+  const auto result = indicators();
+
+  CHECK(result.participation.empty());
+  CHECK(result.damage.empty());
+  CHECK(battles.participationQueries == 0);
+  CHECK(battles.damageQueries == 0);
+}
 
 struct BattleFormattingUtilsFixture
 {

@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <string>
 
@@ -18,6 +19,168 @@ struct ItemRepositoryFixture
 {
   ItemRepository repository;
 };
+
+class MovementItemMock : public Item
+{
+public:
+  MovementItemMock(bool man, int moves, bool mount = false)
+    : Item(L"", L"", 0, false, false, false, false, false, 0, 0, 0, 0, 0, false)
+    , man_(man)
+    , moves_(moves)
+    , mount_(mount)
+  {
+  }
+
+  bool isMan() const override { return man_; }
+  int getMoves() const override { return moves_; }
+  bool isMount() const override { return mount_; }
+
+private:
+  bool man_;
+  int moves_;
+  bool mount_;
+};
+
+class MovementItemRepositoryMock : public ItemRepository
+{
+public:
+  std::map<std::wstring, const Item*> definitions;
+
+  const Item* findByIdentifierToken(const std::wstring& token) const override
+  {
+    const auto found = definitions.find(token);
+    return found == definitions.end() ? nullptr : found->second;
+  }
+};
+
+struct ItemMovesFixture
+{
+  MovementItemMock fast{ true, 4 };
+  MovementItemMock slow{ true, 2 };
+  MovementItemMock immobile{ true, 0 };
+  MovementItemMock cargo{ false, 0 };
+  MovementItemMock horse{ false, 4, true };
+  MovementItemMock swiftMount{ false, 6, true };
+  MovementItemMock slowMount{ false, 3, true };
+  MovementItemRepositoryMock repository;
+
+  ItemMovesFixture()
+  {
+    repository.definitions = {
+      { L"FAST", &fast }, { L"SLOW", &slow },
+      { L"ZERO", &immobile }, { L"CARGO", &cargo },
+      { L"HORS", &horse }, { L"SWFT", &swiftMount }, { L"MULE", &slowMount }
+    };
+  }
+};
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Item move rate uses the only present man type", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"FAST", 10 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Item move rate uses the slowest men regardless of quantity", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"FAST", 100 }, { L"SLOW", 1 } }) == 2);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Item move rate ignores non-men items", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"CARGO", 100 }, { L"FAST", 1 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Item move rate ignores zero-count men", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"FAST", 1 }, { L"SLOW", 0 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Item move rate ignores negative-count men", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"FAST", 1 }, { L"SLOW", -1 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Item move rate includes immobile men", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"FAST", 1 }, { L"ZERO", 1 } }) == 0);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Item move rate is zero without men", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"CARGO", 100 } }) == 0);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Item move rate is zero for an empty inventory", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({}) == 0);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Item move rate normalizes inventory tokens", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"fast", 1 }, { L"sLoW", 1 } }) == 2);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Mounts raise movement when every slow man can ride", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"SLOW", 10 }, { L"HORS", 10 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "One unmounted slow man limits movement", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"SLOW", 10 }, { L"HORS", 9 } }) == 2);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Naturally fast men do not need mounts", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"SLOW", 2 }, { L"FAST", 10 }, { L"HORS", 2 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Mixed mounts use the slowest mount needed by riders", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"SLOW", 3 }, { L"SWFT", 2 }, { L"HORS", 1 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Unneeded slow mounts do not reduce movement", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"SLOW", 2 }, { L"SWFT", 2 }, { L"MULE", 10 } }) == 6);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Mount allocation maximizes the unit minimum speed", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"SLOW", 1 }, { L"FAST", 1 }, { L"SWFT", 1 }, { L"MULE", 1 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Slower mounts do not slow naturally faster men", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"FAST", 2 }, { L"MULE", 2 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Zero-count mounts cannot carry men", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"SLOW", 1 }, { L"HORS", 0 } }) == 2);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Negative-count mounts cannot carry men", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"SLOW", 1 }, { L"HORS", -1 } }) == 2);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Mounts without men have no unit movement rate", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"HORS", 10 } }) == 0);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Mounts can carry men with zero natural movement", "[ItemRepository][Moves]")
+{
+  CHECK(repository.calculateMoves({ { L"ZERO", 1 }, { L"HORS", 1 } }) == 4);
+}
+
+TEST_CASE_METHOD(ItemMovesFixture, "Mount coverage totals do not overflow integer item counts", "[ItemRepository][Moves]")
+{
+  const int count = std::numeric_limits<int>::max();
+  CHECK(repository.calculateMoves({
+    { L"SLOW", count }, { L"ZERO", count }, { L"HORS", count }, { L"SWFT", count }
+  }) == 4);
 }
 
 TEST_CASE_METHOD(ItemRepositoryFixture, "ItemRepository accepts an item", "[ItemRepository]")

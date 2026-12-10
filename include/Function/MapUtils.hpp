@@ -43,16 +43,65 @@ struct POINT
 };
 #endif
 
+class Faction;
+class AppData;
+class Region;
 class Structure;
+class StructInfoRepository;
+class UnitRepository;
 
 /**
- * @brief Pure geometric utilities for hex-map calculations and coordinate operations.
+ * @brief Shared hex-map geometry, markers, and movement overlays.
  *
  * These functions have no dependency on Win32 GUI state and are designed
  * to be reusable by both the Win32 and Qt builds.
  */
 namespace MapUtils
 {
+
+enum class RegionUnitMarkerType
+{
+  None,
+  OtherFaction,
+  FriendlyFaction,
+  HostileFaction
+};
+
+RegionUnitMarkerType resolveRegionUnitMarkerType(const UnitRepository& unitRepository,
+                                                  int regionX,
+                                                  int regionY,
+                                                  int regionZ,
+                                                  const Faction* mainFaction,
+                                                  int creatureFactionNumber);
+
+struct RegionMapMarkerData
+{
+  bool hasStructureMarker { false };
+  bool hasCaravanserai { false };
+  bool hasShaft { false };
+  bool hasShip { false };
+  bool hasFlyingShip { false };
+  RegionUnitMarkerType unitMarkerType { RegionUnitMarkerType::None };
+  POINT structurePosition {};
+  POINT shipPosition {};
+  POINT unitPosition {};
+};
+
+RegionMapMarkerData resolveRegionMapMarkerData(
+  int regionX,
+  int regionY,
+  int regionZ,
+  const std::array<POINT, 6>& polygon,
+  POINT center,
+  const std::vector<const Structure*>& structures,
+  const StructInfoRepository& structInfoRepository,
+  const UnitRepository& unitRepository,
+  int shipStructureIdThreshold,
+  bool hasLatestPeriod,
+  int latestMonth,
+  int latestYear,
+  const Faction* mainFaction,
+  int creatureFactionNumber);
 
 // --- Hexagon rendering ---
 
@@ -168,8 +217,30 @@ struct HorizontalWrap
   int maxX;
 };
 
+enum class MoveStepState
+{
+  Reachable,
+  Unreachable,
+  Unknown
+};
+
+enum class UnknownMovementPolicy
+{
+  Stop,
+  EstimateCostOne
+};
+
+// One state per path edge. By default, unknown or impossible steps affect the remaining route.
+// Maintenance can estimate unknown costs as 1 without changing the map's gray arrows.
+std::vector<MoveStepState> evaluateMovePath(
+  const UnitMovePath& path, int z, int movementPoints, bool canSwim,
+  const AppData& appData, const std::optional<HorizontalWrap>& wrap = std::nullopt,
+  bool forceUnreachable = false, bool flyingShip = false,
+  UnknownMovementPolicy unknownPolicy = UnknownMovementPolicy::Stop);
+
 std::optional<HorizontalWrap> findHorizontalWrap(int regionX, int regionY,
                                                   const std::wstring& regionReport);
+std::optional<HorizontalWrap> findHorizontalWrap(const std::vector<const Region*>& regions);
 
 std::vector<int> wrappedVisualColumns(int regionX, int mapMinX, int mapMaxX,
                                       int leftPadding, int rightPadding,
@@ -181,6 +252,11 @@ struct MapVisualCoordinate
   int regionY;
   int displayX;
 };
+
+// Includes unreported hexes so unknown steps can still be drawn.
+std::vector<MapVisualCoordinate> buildMovePathVisualCoordinates(
+  const std::vector<std::pair<int, int>>& path, int mapMinX, int mapMaxX,
+  int leftPadding, int rightPadding, const std::optional<HorizontalWrap>& wrap);
 
 std::vector<std::pair<std::size_t, std::size_t>> findMovePathVisualSegments(
   const std::vector<MapVisualCoordinate>& visuals,

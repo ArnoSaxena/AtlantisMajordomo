@@ -401,6 +401,7 @@ void MainWindow::applyConfigToAppData()
     appData_.setOnlyLeaderCanTeach(appConfig_.getOnlyLeaderCanTeach());
     appData_.setLeaderMages(appConfig_.getLeaderMages());
     appData_.setTaxPerMan(appConfig_.getTaxPerMan());
+    appData_.setAppConfig(appConfig_);
     Commands::setFullMonthOrderKeywordsCsv(appConfig_.getFullMonthOrdersCsv());
 }
 
@@ -525,7 +526,7 @@ void MainWindow::deferredInit()
             this, &MainWindow::onNavigateToMap);
 
     // Trade/Tax tab
-    tradeTaxTabContent_ = new TradeTaxTabContentQt(appData_, tradeTaxTab_);
+    tradeTaxTabContent_ = new TradeTaxTabContentQt(appData_, appConfig_, tradeTaxTab_);
     QVBoxLayout* tradeTaxLayout = new QVBoxLayout(tradeTaxTab_);
     tradeTaxLayout->setContentsMargins(0, 0, 0, 0);
     tradeTaxLayout->addWidget(tradeTaxTabContent_);
@@ -920,8 +921,8 @@ void MainWindow::onSettingsOptions()
     {
         applyConfigToAppData();
         applyQtUiSizing();
-        refreshAllTabs();
     }
+    refreshAllTabs();
 }
 
 // ---------------------------------------------------------------------------

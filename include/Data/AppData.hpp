@@ -23,6 +23,7 @@
 #pragma once
 
 #include "Data/BattleRepository.hpp"
+#include "AppConfig.hpp"
 #include "Data/EventRepository.hpp"
 #include "Data/FactionRepository.hpp"
 #include "Data/ItemRepository.hpp"
@@ -129,6 +130,11 @@ public:
   virtual int getTaxPerMan() const;
   virtual void setTaxPerMan(int taxPerMan);
 
+  AppConfig& appConfig();
+  const AppConfig& appConfig() const;
+  // The supplied configuration must outlive this data context.
+  void setAppConfig(AppConfig& config);
+
   std::vector<std::wstring> getFlyingShipTypeTokens() const;
   std::vector<std::wstring> getMagicSkillTriggerPhrases() const;
   virtual void refreshStructureDerivedFlags();
@@ -136,6 +142,8 @@ public:
   virtual void clear();
 
 private:
+  AppConfig defaultConfig_{ L"" };
+  AppConfig* appConfig_{ &defaultConfig_ };
   ReportRepository& reportRepository_;
   FactionRepository& factionRepository_;
   ItemRepository& itemRepository_;

@@ -29,6 +29,7 @@
 #include <vector>
 
 class FactionRepository;
+class AppConfig;
 class BattleRepository;
 class EventRepository;
 class ItemRepository;
@@ -89,8 +90,11 @@ public:
   virtual void setLatestPeriod(int month, int year);
 
   virtual const std::wstring& getLastError() const;
+  void setAppConfig(AppConfig& config, bool persistChanges = true);
 
 private:
+  AppConfig* appConfig_{ nullptr };
+  bool persistConfigChanges_{ false };
   std::vector<Report> reports_;
   std::wstring        lastError_;
   int                 latestMonth_ { 0 };

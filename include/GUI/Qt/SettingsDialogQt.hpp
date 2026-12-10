@@ -30,6 +30,7 @@ class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QListWidget;
+class QTableWidget;
 
 /**
  * @brief Modal settings dialog for the Qt / Linux build.
@@ -85,6 +86,9 @@ private:
     AppConfig* appConfig_ { nullptr };
 
     QLineEdit*   shipThresholdEdit_       { nullptr };
+    QLineEdit*   creatureFactionNumberEdit_ { nullptr };
+    QLineEdit*   maintenancePerManEdit_ { nullptr };
+    QLineEdit*   maintenancePerLeaderEdit_ { nullptr };
     QLineEdit*   dataFilePathEdit_        { nullptr };
     QLineEdit*   reportFolderPathEdit_    { nullptr };
     QLineEdit*   mainFactionUnitColorEdit_{ nullptr };
@@ -97,5 +101,6 @@ private:
     QListWidget* fullMonthOrdersList_     { nullptr };
     QLineEdit*   fullMonthOrdersInput_    { nullptr };
     QListWidget* magicTriggersList_       { nullptr };
+    QTableWidget* movementCostsTable_ { nullptr };
     QLineEdit*   magicTriggersInput_      { nullptr };
 };

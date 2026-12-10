@@ -70,15 +70,22 @@ QPolygon toQPolygon(const std::array<POINT, 6>& points)
     return polygon;
 }
 
-QPoint getRoadEndpointForDirection(const QPolygon& polygon, const std::wstring& direction)
+std::array<POINT, 6> toPointArray(const QPolygon& polygon)
 {
     std::array<POINT, 6> points {};
     for (std::size_t index = 0; index < points.size(); ++index)
     {
-        points[index] = { polygon[static_cast<int>(index)].x(), polygon[static_cast<int>(index)].y() };
+        points[index] = {
+            static_cast<long>(polygon[static_cast<int>(index)].x()),
+            static_cast<long>(polygon[static_cast<int>(index)].y())
+        };
     }
+    return points;
+}
 
-    const POINT endpoint = MapUtils::getRoadEndpointForDirection(points, direction);
+QPoint getRoadEndpointForDirection(const QPolygon& polygon, const std::wstring& direction)
+{
+    const POINT endpoint = MapUtils::getRoadEndpointForDirection(toPointArray(polygon), direction);
     return QPoint(static_cast<int>(endpoint.x), static_cast<int>(endpoint.y));
 }
 
@@ -287,16 +294,7 @@ void MapCanvasWidget::recalculateVisibleMap()
         return;
     }
 
-    for (const Region* region : zRegions)
-    {
-        const auto wrap = MapUtils::findHorizontalWrap(
-            region->getXCoordinate(), region->getYCoordinate(), region->getRegionReport());
-        if (wrap && minX >= wrap->minX && maxX <= wrap->maxX)
-        {
-            horizontalWrap_ = wrap;
-            break;
-        }
-    }
+    horizontalWrap_ = MapUtils::findHorizontalWrap(zRegions);
 
     const int leftPaddingColumns = 3;
     const int rightPaddingColumns = 3;
@@ -424,13 +422,11 @@ bool MapCanvasWidget::centerOnRegion(int regionX, int regionY)
 
 void MapCanvasWidget::setMovePathOverlay(const std::vector<std::pair<int, int>>& coordinates,
                                          bool isSail,
-                                         bool hasNegativeCapacity,
-                                         bool sailRouteInvalid)
+                                         const std::vector<MapUtils::MoveStepState>& stepStates)
 {
     movePathCoordinates_ = coordinates;
     movePathIsSail_ = isSail;
-    movePathHasNegativeCapacity_ = hasNegativeCapacity;
-    movePathSailRouteInvalid_ = sailRouteInvalid;
+    movePathStepStates_ = stepStates;
     update();
 }
 
@@ -438,8 +434,7 @@ void MapCanvasWidget::clearMovePathOverlay()
 {
     movePathCoordinates_.clear();
     movePathIsSail_ = false;
-    movePathHasNegativeCapacity_ = false;
-    movePathSailRouteInvalid_ = false;
+    movePathStepStates_.clear();
     update();
 }
 
@@ -524,15 +519,14 @@ void MapCanvasWidget::drawSelectedRegionBorder(QPainter& painter) const
 
 void MapCanvasWidget::drawMovePath(QPainter& painter) const
 {
-    if (movePathCoordinates_.size() < 2)
+    if (!hasMapBounds_ || movePathCoordinates_.size() < 2)
     {
         return;
     }
 
     const QColor defaultColor = movePathIsSail_ ? QColor(173, 216, 230) : QColor(144, 238, 144);
-    const QColor arrowColor = movePathHasNegativeCapacity_ ? QColor(255, 0, 0) : defaultColor;
     const QColor borderColor(0, 0, 0);
-    const auto drawSegment = [&](QPoint startCenter, QPoint endCenter)
+    const auto drawSegment = [&](QPoint startCenter, QPoint endCenter, const QColor& arrowColor)
     {
         startCenter -= QPoint(scrollX_, scrollY_);
         endCenter -= QPoint(scrollX_, scrollY_);
@@ -586,18 +580,25 @@ void MapCanvasWidget::drawMovePath(QPainter& painter) const
         }
     };
 
-    std::vector<MapUtils::MapVisualCoordinate> coordinates;
-    coordinates.reserve(visibleRegions_.size());
-    for (const auto& visual : visibleRegions_)
+    const auto coordinates = MapUtils::buildMovePathVisualCoordinates(
+        movePathCoordinates_, mapMinX_, mapMaxX_, mapLeftPaddingColumns_, mapRightPaddingColumns_, horizontalWrap_);
+    const int hexWidth = scaledHexWidth();
+    const int hexHeight = (std::max)(14, static_cast<int>(std::lround(hexWidth * std::sqrt(3.0) / 2.0)));
+    const int columnStep = (std::max)(10, static_cast<int>(std::lround(hexWidth * 0.75)));
+    const auto centerFor = [&](const MapUtils::MapVisualCoordinate& coordinate)
     {
-        coordinates.push_back({ visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.displayX });
-    }
+        return QPoint(kMargin + (coordinate.displayX - mapMinX_ + mapLeftPaddingColumns_) * columnStep + hexWidth / 2,
+                      kMargin + static_cast<int>(std::lround((coordinate.regionY - mapMinY_) / 2.0 * hexHeight)) + hexHeight / 2);
+    };
     for (std::size_t index = 0; index + 1 < movePathCoordinates_.size(); ++index)
     {
+        const auto state = movePathStepStates_.at(index);
+        const QColor arrowColor = state == MapUtils::MoveStepState::Unreachable ? QColor(255, 0, 0)
+            : state == MapUtils::MoveStepState::Unknown ? QColor(128, 128, 128) : defaultColor;
         for (const auto& segment : MapUtils::findMovePathVisualSegments(
                  coordinates, movePathCoordinates_[index], movePathCoordinates_[index + 1], horizontalWrap_))
         {
-            drawSegment(visibleRegions_[segment.first].center, visibleRegions_[segment.second].center);
+            drawSegment(centerFor(coordinates[segment.first]), centerFor(coordinates[segment.second]), arrowColor);
         }
     }
 }
@@ -626,69 +627,66 @@ void MapCanvasWidget::drawStructureMarkers(QPainter& painter, const QRect& viewp
             continue;
         }
 
-        const auto structures = appData_->structureRepository().findByCoordinates(
-            visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.region->getZCoordinate());
-        bool hasRegionMarker = false;
-        bool hasShip = false;
-        bool hasFlyingShip = false;
-        for (const Structure* structure : structures)
+        const auto polygonPoints = toPointArray(visual.polygon);
+        const int regionX = visual.region->getXCoordinate();
+        const int regionY = visual.region->getYCoordinate();
+        const int regionZ = visual.region->getZCoordinate();
+        const auto structures = appData_->structureRepository().findByCoordinates(regionX, regionY, regionZ);
+        const MapUtils::RegionMapMarkerData markerData = MapUtils::resolveRegionMapMarkerData(
+            regionX,
+            regionY,
+            regionZ,
+            polygonPoints,
+            POINT { visual.center.x(), visual.center.y() },
+            structures,
+            appData_->structInfoRepository(),
+            appData_->unitRepository(),
+            appData_->getShipStructureIdThreshold(),
+            hasLatestPeriod,
+            latestMonth,
+            latestYear,
+            appData_->factionRepository().getMainFaction(),
+            appConfig_->getCreatureFactionNumber());
+
+        if (markerData.unitMarkerType != MapUtils::RegionUnitMarkerType::None)
         {
-            if (!structure)
-            {
-                continue;
-            }
-            const bool isRoad = !MapUtils::extractRoadDirectionFromStructure(*structure).empty();
-            const StructInfo* info = appData_->structInfoRepository().findByType(structure->getStructureType());
-            const bool isShip = (info != nullptr && info->isShip()) ||
-                                structure->getStructureId() > appData_->getShipStructureIdThreshold();
-            if (isShip && hasLatestPeriod &&
-                (structure->getMonth() != latestMonth || structure->getYear() != latestYear))
-            {
-                continue;
-            }
-            hasShip = hasShip || isShip;
-            hasFlyingShip = hasFlyingShip || (isShip && structure->isFlying());
-            hasRegionMarker = hasRegionMarker || (!isRoad && !isShip);
+            const int factionMarkerX = static_cast<int>(markerData.unitPosition.x) - scrollX_;
+            const int factionMarkerY = static_cast<int>(markerData.unitPosition.y) - scrollY_;
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QBrush(
+                markerData.unitMarkerType == MapUtils::RegionUnitMarkerType::HostileFaction
+                    ? QColor(255, 0, 0)
+                    : markerData.unitMarkerType == MapUtils::RegionUnitMarkerType::FriendlyFaction
+                        ? QColor(0, 255, 0)
+                        : QColor(128, 128, 128)));
+            painter.drawEllipse(QPoint(factionMarkerX, factionMarkerY), 2, 2);
         }
-        if (!hasRegionMarker && !hasShip)
+
+        if (!markerData.hasStructureMarker && !markerData.hasShip)
         {
             continue;
         }
 
-        const bool hasCaravanserai = !appData_->structureRepository().findByCoordinatesAndType(
-            visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.region->getZCoordinate(),
-            L"caravanserai").empty();
-        const bool hasShaft = !appData_->structureRepository().findByCoordinatesAndType(
-            visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.region->getZCoordinate(),
-            L"shaft").empty();
+        const int markerX = static_cast<int>(markerData.structurePosition.x) - scrollX_;
+        const int markerY = static_cast<int>(markerData.structurePosition.y) - scrollY_;
+        const int shipX = static_cast<int>(markerData.shipPosition.x) - scrollX_;
+        const int shipY = static_cast<int>(markerData.shipPosition.y) - scrollY_;
 
-        const QPoint north = getRoadEndpointForDirection(visual.polygon, L"N");
-        const QPoint northWest = getRoadEndpointForDirection(visual.polygon, L"NW");
-        const QPoint south = getRoadEndpointForDirection(visual.polygon, L"S");
-        const QPoint southWest = getRoadEndpointForDirection(visual.polygon, L"SW");
-        const QPoint topMidpoint((north.x() + northWest.x()) / 2, (north.y() + northWest.y()) / 2);
-        const QPoint bottomMidpoint((south.x() + southWest.x()) / 2, (south.y() + southWest.y()) / 2);
-        const QPoint center = visual.center;
-        const int markerX = topMidpoint.x() + (center.x() - topMidpoint.x()) / 4 - scrollX_;
-        const int markerY = topMidpoint.y() + (center.y() - topMidpoint.y()) / 4 - scrollY_;
-        const int shipX = bottomMidpoint.x() + (center.x() - bottomMidpoint.x()) / 4 - scrollX_;
-        const int shipY = bottomMidpoint.y() + (center.y() - bottomMidpoint.y()) / 4 - scrollY_;
-
-        if (hasRegionMarker)
+        if (markerData.hasStructureMarker)
         {
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QBrush(hasCaravanserai ? caravanseraiMarkerColor : defaultMarkerColor));
+            painter.setBrush(QBrush(markerData.hasCaravanserai ? caravanseraiMarkerColor : defaultMarkerColor));
             painter.drawEllipse(QPoint(markerX, markerY), 2, 2);
-            if (hasShaft)
+            if (markerData.hasShaft)
             {
                 painter.setPen(QPen(QColor(50, 50, 50), 1));
                 painter.setBrush(Qt::NoBrush);
                 painter.drawEllipse(QPoint(markerX, markerY), 2, 2);
             }
         }
-        if (hasShip)
+        if (markerData.hasShip)
         {
-            painter.setPen(hasFlyingShip ? QPen(QColor(0, 0, 0), 1) : Qt::NoPen);
+            painter.setPen(markerData.hasFlyingShip ? QPen(QColor(0, 0, 0), 1) : Qt::NoPen);
             painter.setBrush(QBrush(shipMarkerColor));
             painter.drawEllipse(QPoint(shipX, shipY), 2, 2);
         }

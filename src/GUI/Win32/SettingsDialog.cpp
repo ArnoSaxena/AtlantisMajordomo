@@ -28,11 +28,14 @@
 #include "AppConfig.hpp"
 #include "Data/AppData.hpp"
 #include "Data/Commands.hpp"
+#include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
+#include "Function/OrderWarningService.hpp"
 
 #include <algorithm>
 #include <array>
 #include <commdlg.h>
+#include <commctrl.h>
 #include <shlobj.h>
 #include <cwchar>
 #include <cwctype>
@@ -257,6 +260,158 @@ SettingsDialog::~SettingsDialog()
   {
     DestroyWindow(hwnd_);
   }
+  if (controlFont_)
+  {
+    DeleteObject(controlFont_);
+  }
+}
+
+void SettingsDialog::initializeLayout()
+{
+  const auto scale = [this](int value) { return WinSizingUtils::scalePx(value, metrics_); };
+  controlPlacements_.clear();
+  contentWidth_ = 0;
+  contentHeight_ = 0;
+  for (HWND control = GetWindow(hwnd_, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT))
+  {
+    RECT bounds{};
+    GetWindowRect(control, &bounds);
+    MapWindowPoints(HWND_DESKTOP, hwnd_, reinterpret_cast<POINT*>(&bounds), 2);
+    // Reserve a separate row for creature faction, above the path fields.
+    if (bounds.top >= scale(46) && control != creatureFactionNumberEdit_
+        && control != creatureFactionNumberLabel_)
+    {
+      OffsetRect(&bounds, 0, scale(34));
+    }
+    controlPlacements_.push_back({ control, bounds });
+    contentWidth_ = (std::max)(contentWidth_, static_cast<int>(bounds.right) + scale(20));
+    contentHeight_ = (std::max)(contentHeight_, static_cast<int>(bounds.bottom) + scale(20));
+    WinSizingUtils::applyControlFont(control, controlFont_);
+  }
+  layoutControls();
+}
+
+void SettingsDialog::layoutControls()
+{
+  if (layingOut_ || controlPlacements_.empty())
+  {
+    return;
+  }
+  layingOut_ = true;
+  const auto scale = [this](int value) { return WinSizingUtils::scalePx(value, metrics_); };
+  RECT client{};
+  GetClientRect(hwnd_, &client);
+  const LONG_PTR style = GetWindowLongPtrW(hwnd_, GWL_STYLE);
+  const int fullWidth = client.right + ((style & WS_VSCROLL) ? GetSystemMetrics(SM_CXVSCROLL) : 0);
+  const int fullHeight = client.bottom + ((style & WS_HSCROLL) ? GetSystemMetrics(SM_CYHSCROLL) : 0);
+  bool horizontal = contentWidth_ > fullWidth;
+  bool vertical = contentHeight_ > fullHeight - (horizontal ? GetSystemMetrics(SM_CYHSCROLL) : 0);
+  horizontal = contentWidth_ > fullWidth - (vertical ? GetSystemMetrics(SM_CXVSCROLL) : 0);
+  vertical = contentHeight_ > fullHeight - (horizontal ? GetSystemMetrics(SM_CYHSCROLL) : 0);
+  ShowScrollBar(hwnd_, SB_HORZ, horizontal);
+  ShowScrollBar(hwnd_, SB_VERT, vertical);
+  GetClientRect(hwnd_, &client);
+  const int width = (std::max)(contentWidth_, static_cast<int>(client.right));
+  const int height = (std::max)(contentHeight_, static_cast<int>(client.bottom));
+  const int extraWidth = width - contentWidth_;
+  const int extraHeight = height - contentHeight_;
+  scrollX_ = (std::clamp)(scrollX_, 0, width - static_cast<int>(client.right));
+  scrollY_ = (std::clamp)(scrollY_, 0, height - static_cast<int>(client.bottom));
+  SCROLLINFO info{};
+  info.cbSize = sizeof(info);
+  info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+  info.nMax = width - 1;
+  info.nPage = static_cast<UINT>(client.right);
+  info.nPos = scrollX_;
+  SetScrollInfo(hwnd_, SB_HORZ, &info, TRUE);
+  info.nMax = height - 1;
+  info.nPage = static_cast<UINT>(client.bottom);
+  info.nPos = scrollY_;
+  SetScrollInfo(hwnd_, SB_VERT, &info, TRUE);
+
+  for (const auto& placement : controlPlacements_)
+  {
+    const HWND control = placement.control;
+    const int id = GetDlgCtrlID(control);
+    RECT bounds = placement.bounds;
+    if (id == IDC_SAVE || id == IDC_OK || id == IDC_CANCEL)
+    {
+      OffsetRect(&bounds, extraWidth, extraHeight);
+    }
+    else if (bounds.top >= scale(248) + scale(34))
+    {
+      const int column = bounds.left >= scale(510) ? 2 : (bounds.left >= scale(265) ? 1 : 0);
+      OffsetRect(&bounds, extraWidth * column / 3, 0);
+      if (bounds.right - bounds.left >= scale(180))
+      {
+        bounds.right += extraWidth * (column + 1) / 3 - extraWidth * column / 3;
+      }
+      if (control == fullMonthOrdersList_ || control == magicTriggersList_ || control == movementCostsTable_)
+      {
+        bounds.bottom += extraHeight;
+      }
+      else if (bounds.top >= scale(452) + scale(34))
+      {
+        OffsetRect(&bounds, 0, extraHeight);
+      }
+    }
+    else if (control == dataFilePathEdit_ || control == reportFolderPathEdit_)
+    {
+      bounds.right += extraWidth;
+    }
+    else if (id == IDC_DATA_FILE_PATH_BROWSE || id == IDC_REPORT_FOLDER_PATH_BROWSE)
+    {
+      OffsetRect(&bounds, extraWidth, 0);
+    }
+    else if (bounds.left >= scale(320) && bounds.top >= scale(110) + scale(34))
+    {
+      OffsetRect(&bounds, extraWidth / 2, 0);
+      if (control == mainFactionUnitColorEdit_ || control == otherFactionUnitColorEdit_
+          || control == alternateUnitRowBackgroundColorEdit_ || control == guardedRegionBorderColorEdit_)
+      {
+        bounds.right += extraWidth - extraWidth / 2;
+      }
+    }
+    int controlHeight = bounds.bottom - bounds.top;
+    if (control == uiSizeModeCombo_ || control == mapHexSizeModeCombo_)
+    {
+      controlHeight += scale(100);
+    }
+    SetWindowPos(control, nullptr, bounds.left - scrollX_, bounds.top - scrollY_,
+                 bounds.right - bounds.left, controlHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+  if (movementCostsTable_)
+  {
+    RECT tableClient{};
+    GetClientRect(movementCostsTable_, &tableClient);
+    ListView_SetColumnWidth(movementCostsTable_, 1, (std::max)(scale(120),
+      static_cast<int>(tableClient.right) - ListView_GetColumnWidth(movementCostsTable_, 0)));
+  }
+  InvalidateRect(hwnd_, nullptr, TRUE);
+  layingOut_ = false;
+}
+
+void SettingsDialog::scrollControls(int scrollBar, int request)
+{
+  SCROLLINFO info{};
+  info.cbSize = sizeof(info);
+  info.fMask = SIF_ALL;
+  GetScrollInfo(hwnd_, scrollBar, &info);
+  int& position = scrollBar == SB_HORZ ? scrollX_ : scrollY_;
+  const int line = WinSizingUtils::scalePx(24, metrics_);
+  switch (request)
+  {
+    case SB_LINEUP: position -= line; break;
+    case SB_LINEDOWN: position += line; break;
+    case SB_PAGEUP: position -= static_cast<int>(info.nPage); break;
+    case SB_PAGEDOWN: position += static_cast<int>(info.nPage); break;
+    case SB_THUMBTRACK:
+    case SB_THUMBPOSITION: position = info.nTrackPos; break;
+    case SB_TOP: position = 0; break;
+    case SB_BOTTOM: position = info.nMax; break;
+    default: return;
+  }
+  layoutControls();
 }
 
 LRESULT CALLBACK SettingsDialog::windowProcedureStatic(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -303,6 +458,53 @@ bool SettingsDialog::applySettingsFromControls(HWND hwnd, bool closeOnSuccess)
                 L"Ship threshold must be a valid integer.",
                 L"Invalid Settings",
                 MB_ICONERROR | MB_OK);
+    return false;
+  }
+
+  wchar_t creatureFactionBuffer[64] = {};
+  GetWindowTextW(creatureFactionNumberEdit_, creatureFactionBuffer,
+                 static_cast<int>(std::size(creatureFactionBuffer)));
+  int creatureFactionNumber = 0;
+  try
+  {
+    creatureFactionNumber = std::stoi(std::wstring(creatureFactionBuffer));
+  }
+  catch (const std::exception&)
+  {
+    MessageBoxW(hwnd,
+                L"Creature faction must be a valid positive integer.",
+                L"Invalid Settings",
+                MB_ICONERROR | MB_OK);
+    return false;
+  }
+  if (creatureFactionNumber <= 0)
+  {
+    MessageBoxW(hwnd,
+                L"Creature faction must be a valid positive integer.",
+                L"Invalid Settings",
+                MB_ICONERROR | MB_OK);
+    return false;
+  }
+
+  wchar_t maintenanceBuffer[64] = {};
+  GetWindowTextW(maintenancePerManEdit_, maintenanceBuffer, static_cast<int>(std::size(maintenanceBuffer)));
+  int maintenancePerMan = 0;
+  if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(maintenanceBuffer), maintenancePerMan)
+      || maintenancePerMan <= 0)
+  {
+    MessageBoxW(hwnd, L"Man maintenance must be a positive integer (silver per month).",
+                L"Invalid Settings", MB_ICONERROR | MB_OK);
+    SetFocus(maintenancePerManEdit_);
+    return false;
+  }
+  GetWindowTextW(maintenancePerLeaderEdit_, maintenanceBuffer, static_cast<int>(std::size(maintenanceBuffer)));
+  int maintenancePerLeader = 0;
+  if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(maintenanceBuffer), maintenancePerLeader)
+      || maintenancePerLeader <= 0)
+  {
+    MessageBoxW(hwnd, L"LEAD maintenance must be a positive integer (silver per month).",
+                L"Invalid Settings", MB_ICONERROR | MB_OK);
+    SetFocus(maintenancePerLeaderEdit_);
     return false;
   }
 
@@ -392,6 +594,23 @@ bool SettingsDialog::applySettingsFromControls(HWND hwnd, bool closeOnSuccess)
 
   if (appConfig_)
   {
+    std::map<std::wstring, int> movementCosts;
+    for (int row = 0; row < ListView_GetItemCount(movementCostsTable_); ++row)
+    {
+      wchar_t costText[64] = {};
+      wchar_t terrainText[256] = {};
+      ListView_GetItemText(movementCostsTable_, row, 0, costText, 64);
+      ListView_GetItemText(movementCostsTable_, row, 1, terrainText, 256);
+      int cost = 0;
+      if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(costText), cost)
+          || (cost != -1 && cost <= 0))
+      {
+        MessageBoxW(hwnd, L"Region movement costs must be positive integers or -1 (unknown).",
+                    L"Invalid Settings", MB_ICONERROR | MB_OK);
+        return false;
+      }
+      movementCosts.emplace(terrainText, cost);
+    }
     const LRESULT onlyLeaderChecked = SendMessageW(onlyLeaderCanTeachCheck_, BM_GETCHECK, 0, 0);
     const LRESULT leaderMagesChecked = SendMessageW(leaderMagesCheck_, BM_GETCHECK, 0, 0);
     appConfig_->setOnlyLeaderCanTeach(onlyLeaderChecked == BST_CHECKED);
@@ -399,6 +618,13 @@ bool SettingsDialog::applySettingsFromControls(HWND hwnd, bool closeOnSuccess)
     //appConfig_->setFlyingShipsCsv(flyingShipsCsv);
     appConfig_->setFullMonthOrdersCsv(fullMonthOrdersCsv);
     appConfig_->setMagicSkillTriggersCsv(magicTriggersCsv);
+    appConfig_->setCreatureFactionNumber(creatureFactionNumber);
+    appConfig_->setMaintenancePerMan(maintenancePerMan);
+    appConfig_->setMaintenancePerLeader(maintenancePerLeader);
+    for (const auto& [terrain, cost] : movementCosts)
+    {
+      appConfig_->setRegionMovementCost(terrain, cost);
+    }
     appConfig_->setDataFilePath(dataFilePath);
     appConfig_->setReportImportFolder(reportFolderPath);
     appConfig_->setMainFactionUnitTextColor(mainFactionUnitTextColor);
@@ -428,7 +654,12 @@ bool SettingsDialog::applySettingsFromControls(HWND hwnd, bool closeOnSuccess)
       }
     }
 
-    appConfig_->save();
+    if (!appConfig_->save())
+    {
+      MessageBoxW(hwnd, L"Failed to save settings.", L"Settings", MB_ICONERROR | MB_OK);
+      return false;
+    }
+    OrderWarningService::runForMainFaction(*appData_);
 
     const HWND owner = GetWindow(hwnd, GW_OWNER);
     if (owner && IsWindow(owner))
@@ -504,6 +735,76 @@ LRESULT SettingsDialog::windowProcedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 {
   switch (msg)
   {
+    case WM_SIZE:
+      if (wp != SIZE_MINIMIZED)
+      {
+        layoutControls();
+      }
+      return 0;
+
+    case WM_GETMINMAXINFO:
+    {
+      auto* sizing = reinterpret_cast<MINMAXINFO*>(lp);
+      const RECT workArea = resolveWorkAreaForDialog(hwnd);
+      sizing->ptMinTrackSize.x = (std::min)(360L, workArea.right - workArea.left);
+      sizing->ptMinTrackSize.y = (std::min)(240L, workArea.bottom - workArea.top);
+      return 0;
+    }
+
+    case WM_HSCROLL:
+    case WM_VSCROLL:
+      if (lp == 0)
+      {
+        scrollControls(msg == WM_HSCROLL ? SB_HORZ : SB_VERT, LOWORD(wp));
+        return 0;
+      }
+      break;
+
+    case WM_MOUSEWHEEL:
+      wheelDelta_ += GET_WHEEL_DELTA_WPARAM(wp);
+      while (wheelDelta_ >= WHEEL_DELTA || wheelDelta_ <= -WHEEL_DELTA)
+      {
+        const bool up = wheelDelta_ > 0;
+        wheelDelta_ += up ? -WHEEL_DELTA : WHEEL_DELTA;
+        scrollControls(SB_VERT, up ? SB_LINEUP : SB_LINEDOWN);
+      }
+      return 0;
+
+    case WM_NOTIFY:
+    {
+      const auto* notification = reinterpret_cast<const NMHDR*>(lp);
+      if (notification->hwndFrom != movementCostsTable_)
+      {
+        break;
+      }
+      if (notification->code == NM_DBLCLK)
+      {
+        const auto* activation = reinterpret_cast<const NMITEMACTIVATE*>(lp);
+        if (activation->iItem >= 0)
+        {
+          ListView_EditLabel(movementCostsTable_, activation->iItem);
+        }
+        return 0;
+      }
+      if (notification->code == LVN_ENDLABELEDITW)
+      {
+        const auto* edited = reinterpret_cast<const NMLVDISPINFOW*>(lp);
+        if (!edited->item.pszText)
+        {
+          return FALSE;
+        }
+        int cost = 0;
+        if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(edited->item.pszText), cost)
+            || (cost != -1 && cost <= 0))
+        {
+          MessageBoxW(hwnd, L"Movement cost must be a positive integer or -1 (unknown).",
+                      L"Invalid Settings", MB_ICONERROR | MB_OK);
+          return FALSE;
+        }
+        return TRUE;
+      }
+      break;
+    }
     case WM_COMMAND:
     {
       const int controlId = LOWORD(wp);
@@ -597,6 +898,10 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
     profileFromUiSizeMode(appConfig.getUiSizeMode()),
     displayInfo);
   const UiSizeProfile::Metrics metrics = UiSizeProfile::getMetrics(effectiveProfile);
+  metrics_ = metrics;
+  scrollX_ = 0;
+  scrollY_ = 0;
+  wheelDelta_ = 0;
   // Scale design-time pixel values through the active Windows sizing profile.
   const auto sx = [&](int px)
   {
@@ -624,11 +929,12 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
     WS_EX_DLGMODALFRAME | WS_EX_TOPMOST,
     L"SettingsDialogClass",
     L"Settings",
-    WS_DLGFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU,
+    WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX
+      | WS_HSCROLL | WS_VSCROLL | WS_CLIPCHILDREN,
     CW_USEDEFAULT,
     CW_USEDEFAULT,
-    sx(760),
-    sx(640),
+    sx(900),
+    sx(710),
     parentHwnd,
     nullptr,
     GetModuleHandleW(nullptr),
@@ -711,6 +1017,36 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
     (std::max)(metrics.buttonHeight, sx(24)),
     hwnd_,
     reinterpret_cast<HMENU>(static_cast<intptr_t>(IDC_SHIP_THRESHOLD_EDIT)),
+    GetModuleHandleW(nullptr),
+    nullptr
+  );
+
+  creatureFactionNumberLabel_ = CreateWindowExW(
+    0,
+    L"STATIC",
+    L"Creature faction:",
+    WS_CHILD | WS_VISIBLE,
+    sx(20),
+    sx(46),
+    sx(140),
+    (std::max)(metrics.rowHeight, sx(20)),
+    hwnd_,
+    nullptr,
+    GetModuleHandleW(nullptr),
+    nullptr
+  );
+
+  creatureFactionNumberEdit_ = CreateWindowExW(
+    WS_EX_CLIENTEDGE,
+    L"EDIT",
+    L"",
+    WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+    sx(170),
+    sx(42),
+    sx(100),
+    (std::max)(metrics.buttonHeight, sx(24)),
+    hwnd_,
+    reinterpret_cast<HMENU>(static_cast<intptr_t>(IDC_CREATURE_FACTION_NUMBER_EDIT)),
     GetModuleHandleW(nullptr),
     nullptr
   );
@@ -922,6 +1258,66 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
     SendMessageW(mapHexSizeModeCombo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Medium"));
     SendMessageW(mapHexSizeModeCombo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Large"));
   }
+
+  CreateWindowExW(
+    0,
+    L"STATIC",
+    L"Man maintenance (silver/month):",
+    WS_CHILD | WS_VISIBLE,
+    sx(20),
+    sx(182),
+    sx(190),
+    (std::max)(metrics.rowHeight, sx(20)),
+    hwnd_,
+    nullptr,
+    GetModuleHandleW(nullptr),
+    nullptr
+  );
+
+  maintenancePerManEdit_ = CreateWindowExW(
+    WS_EX_CLIENTEDGE,
+    L"EDIT",
+    L"",
+    WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+    sx(220),
+    sx(178),
+    sx(70),
+    (std::max)(metrics.buttonHeight, sx(24)),
+    hwnd_,
+    reinterpret_cast<HMENU>(static_cast<intptr_t>(IDC_MAINTENANCE_PER_MAN_EDIT)),
+    GetModuleHandleW(nullptr),
+    nullptr
+  );
+
+  CreateWindowExW(
+    0,
+    L"STATIC",
+    L"LEAD maintenance (silver/month):",
+    WS_CHILD | WS_VISIBLE,
+    sx(20),
+    sx(216),
+    sx(190),
+    (std::max)(metrics.rowHeight, sx(20)),
+    hwnd_,
+    nullptr,
+    GetModuleHandleW(nullptr),
+    nullptr
+  );
+
+  maintenancePerLeaderEdit_ = CreateWindowExW(
+    WS_EX_CLIENTEDGE,
+    L"EDIT",
+    L"",
+    WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+    sx(220),
+    sx(212),
+    sx(70),
+    (std::max)(metrics.buttonHeight, sx(24)),
+    hwnd_,
+    reinterpret_cast<HMENU>(static_cast<intptr_t>(IDC_MAINTENANCE_PER_LEADER_EDIT)),
+    GetModuleHandleW(nullptr),
+    nullptr
+  );
 
   CreateWindowExW(
     0,
@@ -1278,6 +1674,42 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
     nullptr
   );
 
+  CreateWindowExW(0, L"STATIC", L"Region movement costs (-1 unknown)",
+    WS_CHILD | WS_VISIBLE, sx(510), sx(248), sx(220), sx(20),
+    hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
+  movementCostsTable_ = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
+    WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_EDITLABELS,
+    sx(510), sx(272), sx(220), sx(220), hwnd_,
+    reinterpret_cast<HMENU>(static_cast<intptr_t>(IDC_MOVEMENT_COSTS_TABLE)),
+    GetModuleHandleW(nullptr), nullptr);
+  if (!movementCostsTable_)
+  {
+    MessageBoxW(hwnd_, L"Failed to create the region movement costs table.", L"Settings", MB_ICONERROR | MB_OK);
+    DestroyWindow(hwnd_);
+    return -1;
+  }
+  ListView_SetExtendedListViewStyle(movementCostsTable_, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+  LVCOLUMNW costColumn{};
+  costColumn.mask = LVCF_TEXT | LVCF_WIDTH;
+  costColumn.pszText = const_cast<LPWSTR>(L"Cost (edit)");
+  costColumn.cx = sx(80);
+  ListView_InsertColumn(movementCostsTable_, 0, &costColumn);
+  costColumn.pszText = const_cast<LPWSTR>(L"Region type");
+  costColumn.cx = sx(120);
+  ListView_InsertColumn(movementCostsTable_, 1, &costColumn);
+  int terrainRow = 0;
+  for (const auto& [terrain, cost] : appConfig_->getRegionMovementCosts())
+  {
+    auto text = std::to_wstring(cost);
+    LVITEMW item{};
+    item.mask = LVIF_TEXT;
+    item.iItem = terrainRow;
+    item.pszText = text.data();
+    ListView_InsertItem(movementCostsTable_, &item);
+    ListView_SetItemText(movementCostsTable_, terrainRow, 1, const_cast<LPWSTR>(terrain.c_str()));
+    ++terrainRow;
+  }
+
   // ===== ACTION BUTTONS SECTION =====
   // Three buttons for settings dialog actions
   // All positioned at y=550, 90px wide, spaced 100px apart
@@ -1338,6 +1770,19 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
   {
     SetWindowTextW(shipThresholdEdit_, std::to_wstring(appData_->getShipStructureIdThreshold()).c_str());
   }
+  if (creatureFactionNumberEdit_)
+  {
+    SetWindowTextW(creatureFactionNumberEdit_,
+                   std::to_wstring(appConfig_->getCreatureFactionNumber()).c_str());
+  }
+  if (maintenancePerManEdit_)
+  {
+    SetWindowTextW(maintenancePerManEdit_, std::to_wstring(appConfig_->getMaintenancePerMan()).c_str());
+  }
+  if (maintenancePerLeaderEdit_)
+  {
+    SetWindowTextW(maintenancePerLeaderEdit_, std::to_wstring(appConfig_->getMaintenancePerLeader()).c_str());
+  }
   if (onlyLeaderCanTeachCheck_)
   {
     SendMessageW(onlyLeaderCanTeachCheck_,
@@ -1395,6 +1840,16 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
   loadListFromCsv(fullMonthOrdersList_, Commands::getFullMonthOrderKeywordsCsv());
   loadListFromCsv(magicTriggersList_, appData_->getMagicSkillTriggersCsv());
 
+  controlFont_ = CreateFontW(-MulDiv(metrics.baseFontPx, 3, 4), 0, 0, 0, FW_NORMAL,
+    FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+    CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+  if (!controlFont_)
+  {
+    MessageBoxW(hwnd_, L"Failed to create the settings font.", L"Settings", MB_ICONERROR | MB_OK);
+    DestroyWindow(hwnd_);
+    return -1;
+  }
+  initializeLayout();
   ShowWindow(hwnd_, SW_SHOW);
   UpdateWindow(hwnd_);
 
@@ -1409,7 +1864,15 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
   appData_ = nullptr;
   appConfig_ = nullptr;
   hwnd_ = nullptr;
+  controlPlacements_.clear();
+  DeleteObject(controlFont_);
+  controlFont_ = nullptr;
   shipThresholdEdit_ = nullptr;
+  creatureFactionNumberEdit_ = nullptr;
+  creatureFactionNumberLabel_ = nullptr;
+  maintenancePerManEdit_ = nullptr;
+  maintenancePerLeaderEdit_ = nullptr;
+  movementCostsTable_ = nullptr;
   dataFilePathEdit_ = nullptr;
   reportFolderPathEdit_ = nullptr;
   uiSizeModeCombo_ = nullptr;

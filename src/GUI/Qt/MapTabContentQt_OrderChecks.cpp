@@ -85,14 +85,14 @@ void MapTabContentQt::selectPreviousWarningUnit()
         return;
     }
 
-    const int previousWarningUnitNumber =
-        OrderChecksUtils::selectPreviousWarningUnitNumber(*appData_, selectedUnitNumber_, selectedUnitIsNew_);
-    if (previousWarningUnitNumber == 0)
+    const auto target = OrderChecksUtils::selectPreviousWarningUnit(*appData_,
+        {selectedUnitNumber_, selectedUnitIsNew_, selectedRegionX_, selectedRegionY_, selectedZ_});
+    if (!target)
     {
         return;
     }
 
-    selectUnitInMap(previousWarningUnitNumber);
+    selectUnitInMap(*target);
 }
 
 void MapTabContentQt::selectNextWarningUnit()
@@ -102,14 +102,14 @@ void MapTabContentQt::selectNextWarningUnit()
         return;
     }
 
-    const int nextWarningUnitNumber =
-        OrderChecksUtils::selectNextWarningUnitNumber(*appData_, selectedUnitNumber_, selectedUnitIsNew_);
-    if (nextWarningUnitNumber == 0)
+    const auto target = OrderChecksUtils::selectNextWarningUnit(*appData_,
+        {selectedUnitNumber_, selectedUnitIsNew_, selectedRegionX_, selectedRegionY_, selectedZ_});
+    if (!target)
     {
         return;
     }
 
-    selectUnitInMap(nextWarningUnitNumber);
+    selectUnitInMap(*target);
 }
 
 void MapTabContentQt::clearWarningsForSelectedUnit()

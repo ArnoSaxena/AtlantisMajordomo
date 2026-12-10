@@ -43,7 +43,7 @@ class AppData;
 class Region;
 class Unit;
 class UnitNew;
-namespace UnitSearchUtils { struct UnitSelectionContext; }
+namespace UnitSearchUtils { struct UnitSelectionContext; struct UnitSelectionTarget; }
 
 class MapTabContent
 {
@@ -329,7 +329,6 @@ private:
   bool hasShipCapacityValues_ { false };
   bool hasShipOwnerSkillValues_ { false };
   bool shipIsFlying_            { false };
-  bool shipIsCapableOfFlying_   { false };
   LRESULT notifyResult_ { 0 };
   bool trackingMouseLeave_ { false };
   std::wstring hoverRegionText_;
@@ -344,8 +343,7 @@ private:
   std::vector<RegionVisual> visibleRegions_;
   std::vector<std::pair<int, int>> movePathCoordinates_; // (x, y) pairs for move path
   bool movePathIsSail_ { false };
-  bool movePathHasNegativeCapacity_ { false };
-  bool movePathSailRouteInvalid_ { false };
+  std::vector<MapUtils::MoveStepState> movePathStepStates_;
   int selectedUnitDetailsTab_ { 0 };
   int unitsListSortColumn_ { -1 };
   bool unitsListSortAscending_ { true };
@@ -409,7 +407,7 @@ private:
   void updateSelectedUnitFromList();
   void updateSelectedUnitDetailsByNumber(int unitNumber);
   void updateUnitMovePath(const std::vector<std::wstring>& originOrders, int newUnitNumber,
-                          int x, int y, int z);
+                          int x, int y, int z, int movementPoints);
   void updateUnitFlagsLabel(const UnitFlags& reportedFlags, const UnitFlags& afterOrderFlags);
   void drawUnitFlagsLabel(const DRAWITEMSTRUCT& drawItem);
   void clearSelectedUnitDetails();
@@ -423,6 +421,7 @@ private:
   void runOrderChecksForMainFaction();
   void updateWarningsSummaryLabel();
   void selectUnitInMap(int unitNumber);
+  void selectUnitInMap(const UnitSearchUtils::UnitSelectionTarget& target);
   bool focusOriginUnitForSelectedUnitNew();
   void searchAndSelectUnitById();
   void selectPreviousWarningUnit();

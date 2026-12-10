@@ -1184,6 +1184,7 @@ bool MainWindow::create(HINSTANCE instance, AppData& appData, StartupSplashScree
   appData_->setOnlyLeaderCanTeach(appConfig_.getOnlyLeaderCanTeach());
   appData_->setLeaderMages(appConfig_.getLeaderMages());
   appData_->setTaxPerMan(appConfig_.getTaxPerMan());
+  appData_->setAppConfig(appConfig_);
   uiScaleManager_.setProfileOverride(StringUtils::parseUiSizeProfileMode<UiSizeProfile::Profile>(appConfig_.getUiSizeMode()));
   const UiSizeProfile::DisplayInfo startupDisplay = UiSizeProfile::queryDisplayInfoForWindow(GetDesktopWindow());
   const UiSizeProfile::Profile startupProfile = UiProfilePolicy::resolveProfile(
@@ -1316,7 +1317,7 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp)
         || !tradeTaxTabContent_->create(
           tradeTaxTabIndex_ >= 0 ? tabView_->getPanel(tradeTaxTabIndex_) : nullptr,
           instance_,
-          *appData_)
+          *appData_, appConfig_)
         || !localEngineTabContent_->create(
           hwnd_,
           instance_,
@@ -1987,6 +1988,7 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp)
         {
           SettingsDialog settingsDialog;
           settingsDialog.showDialog(hwnd_, *appData_, appConfig_);
+          refreshAllTabContents();
           uiScaleManager_.setProfileOverride(StringUtils::parseUiSizeProfileMode<UiSizeProfile::Profile>(appConfig_.getUiSizeMode()));
           refreshUiScaleFromWindow(true);
           SendMessageW(hwnd_, WM_SIZE, SIZE_RESTORED, 0);

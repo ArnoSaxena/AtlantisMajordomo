@@ -23,7 +23,10 @@
 #include "Data/ItemRepository.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cwctype>
+#include <limits>
+#include <map>
 #include <utility>
 
 namespace
@@ -247,4 +250,64 @@ int ItemRepository::calculateManItemCount(const std::map<std::wstring, int>& ite
   }
 
   return manCount;
+}
+
+int ItemRepository::calculateMoves(const std::map<std::wstring, int>& itemCounts) const
+{
+  std::map<int, std::int64_t> menBySpeed;
+  std::map<int, std::int64_t> mountsBySpeed;
+
+  for (const auto& [itemToken, count] : itemCounts)
+  {
+    if (count <= 0)
+    {
+      continue;
+    }
+
+    const Item* item = findByIdentifierToken(upperToken(itemToken));
+    if (!item)
+    {
+      continue;
+    }
+
+    if (item->isMan())
+    {
+      menBySpeed[item->getMoves()] += count;
+    }
+    else if (item->isMount())
+    {
+      mountsBySpeed[item->getMoves()] += count;
+    }
+  }
+
+  if (menBySpeed.empty())
+  {
+    return 0;
+  }
+
+  int moves = std::numeric_limits<int>::max();
+  auto mount = mountsBySpeed.rbegin();
+  // Give the fastest mounts to the slowest men first.
+  for (const auto& [manMoves, count] : menBySpeed)
+  {
+    auto remaining = count;
+    while (remaining > 0)
+    {
+      if (mount == mountsBySpeed.rend() || mount->first <= manMoves)
+      {
+        return std::min(moves, manMoves);
+      }
+
+      const auto mounted = std::min(remaining, mount->second);
+      moves = std::min(moves, mount->first);
+      remaining -= mounted;
+      mount->second -= mounted;
+      if (mount->second == 0)
+      {
+        ++mount;
+      }
+    }
+  }
+
+  return moves;
 }

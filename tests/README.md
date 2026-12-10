@@ -57,6 +57,131 @@ Tax-per-person validation rejects zero and negative amounts without changing
 the previously configured value.
 The production singleton still creates and uses real repositories.
 
+`Unit::getMoves()` and `UnitNew::getMoves()` select their movement mode from the
+first MOVE, ADVANCE, or SAIL order, ignoring other units' FORM blocks. NEW units
+read their own FORM block from the origin's orders. SAIL uses only ship speed
+(`shipSpeedHexesPerMonth`), never men or mount speed. Fleets use the slowest
+positive-count ship; an unknown ship definition or nonpositive speed makes the
+rate 0 without a land-speed fallback. A unit without an effective ship also has
+SAIL rate 0. Single ships without fleet entries use the structure's item token
+(or the legacy item-name lookup when no token is available). Missing NEW origin
+orders are logged and return 0 because the movement mode cannot be determined.
+
+Other movement uses post-order inventory and maximizes the lowest effective move
+rate among positive-count men items. Each mount can
+carry one man: the fastest mounts are assigned to the slowest men first, and
+men never use mounts slower than their own movement. One unmounted slower man
+still limits the whole unit. Unneeded mounts do not reduce movement. Weight and
+cargo capacity are not considered here; they belong to the overloaded status.
+Items that are neither men nor mounts, and unknown item definitions, are ignored.
+A zero-rate man limits movement to zero unless mounted; no known men also means
+zero. Empty post-order inventory never falls back to reported inventory.
+Both methods offer an AppData overload for injected callers and tests, so ship,
+structure, item, and origin-order lookups use the supplied context.
+`Data/ItemRepositoryTests.cpp` covers the shared movement calculation, mount
+coverage, mixed speeds, and large counts with mocked items and lookups;
+`Function/UnitCapacityUtilsTests.cpp` covers post-order inventory selection,
+SAIL dispatch, fleet speeds, unknown data, and FORM handling with mocked
+repositories and ship items. These cases are tagged `[Moves]` and `[Sail]`.
+
+Region entry costs are configured in the **Region movement costs** settings
+table and persisted in `regionMovementCosts`. Ocean, Plain, Lake, and Desert
+default to 1; Forest, Mountain, Swamp, Jungle, Tundra, Cavern, Underforest, and
+Tunnels default to 2. Costs must be positive integers or -1 (unknown). Terrain
+names are case-insensitive. Report parsing registers new terrain types from
+both region headers and exits with cost -1, preserving existing overrides.
+New entries are saved during report import; save failures are reported.
+In Win32, double-click a table row to edit its cost; in Qt, edit the Cost cell.
+Settings windows are resizable. Win32 expands the lists and movement-cost table
+with the window and provides horizontal/vertical scrolling when the content
+does not fit, including mouse-wheel vertical scrolling. The creature-faction
+setting occupies its own row rather than overlapping the data-file path.
+Qt scrolls the settings content while keeping Apply, OK, and Cancel visible.
+
+`Region::getMovementCost()` reads the live settings; the AppConfig overload
+supports explicit contexts. Both accept a `sailing` flag (default false):
+sailing entry cost is always 1, regardless of terrain or its configured cost.
+Origin-aware overloads apply the MOVE/ADVANCE road discount: the origin must
+have a road towards the destination and the destination must have a road back,
+on the same map level. Entry cost is then halved, rounded up, with a minimum
+of 1. Unknown terrain cost remains -1 even with connecting roads. Overloads
+without an origin return the base cost. The explicit origin-aware overload
+accepts AppConfig and StructureRepository dependencies for testing.
+`AppData::setAppConfig()` binds the application's
+settings to warning checks and report imports. Unbound data contexts have
+in-memory defaults without automatic configuration-file writes.
+MOVE and ADVANCE warnings check entered regions along the existing
+movement-path calculation, including FORM orders on their NEW units. Departure
+terrain is not charged. SAIL never warns about unknown terrain costs, including
+inside FORM blocks. Unknown land costs prompt the user to update settings;
+updating a cost and applying settings refreshes the warnings. Reported region
+coordinates are not changed.
+
+Map arrows in both UIs spend the selected unit's movement rate step by step,
+including connecting-road discounts. Affordable MOVE/ADVANCE steps stay green;
+affordable SAIL steps stay blue. The first unaffordable step and all following
+steps are red, without movement-budget warnings. Overload and insufficient sailing
+crew remain red and override unknown information. Invalid sailing steps turn red
+from the invalid step onward, not for the entire previously valid route. Unknown
+land terrain costs or missing region information make that step and the
+remaining route gray, with warnings requesting the missing information.
+Arrows into unreported hexes are drawn geometrically rather than omitted.
+Cost lookups, connecting roads, and warnings respect horizontal map wrapping.
+MOVE/ADVANCE into ocean or lake without any post-order item granting swimming
+capacity is red (including following steps) and produces a warning; SAIL is
+exempt. A swimmer's zero free capacity does not mean it lacks swimming ability.
+FORM blocks use the NEW unit's own movement rate and inventory.
+
+Non-flying SAIL permits water-to-water, water-to-land, and land-to-water steps,
+but never land-to-land. After entering land within one SAIL order, a ship must
+reverse its entry border when leaving; it cannot cross land between different
+water borders. A ship starting the order on land may depart through any water
+border because no entry border from a previous order is assumed. Flying ships
+are exempt from both terrain restrictions, but still spend movement points.
+Missing region information makes the rest of a sailing route gray and produces
+an information warning, even though sailing terrain cost is always known to be 1.
+
+Flight is one classification, not an airborne/grounded toggle. Every
+positive-count vessel must have reported flight capacity greater than zero;
+an unknown vessel cannot qualify a fleet as flying. Structure queries, ship
+capacity selection, and both map views use this rule. The two ShipCapacities
+flight fields are retained as equivalent values.
+GIVE warnings check ships in the issuer's owned ship/fleet rather than ordinary
+unit inventory. Giving ships can form a recipient's new fleet or add to their
+owned fleet. Mixing flying and non-flying ships warns on the giver. Quantity,
+ALL, ALL EXCEPT, NEW recipients/issuers, and earlier checked ship transfers are tracked
+without changing reported fleet data. Being aboard someone else's fleet does
+not make the recipient its owner.
+
+`Function/MapUtilsTests.cpp` has `[MovementBudget]` cases for exact budgets,
+expensive steps, roads, unknown information, overload precedence, sailing,
+water entry, and horizontal wrapping. Warning tests cover missing region
+information and non-swimmer water entry, including FORM, without adding
+movement-budget warnings.
+`[SailRoute]` cases cover coastal reversals, land crossings, flying exemptions,
+missing information, and border identity across wrapping. `[Fleet]` warning
+cases cover incompatible ship transfers and fleets created by previous gifts.
+`AppConfigTests.cpp`, `Data/RegionTests.cpp`, and
+`Function/OrderWarningServiceTests.cpp` include focused `[MovementCost]` cases
+for registration, normalized names, invalid costs, live overrides, connecting
+roads, rounding, destination
+warnings, and FORM handling without filesystem operations.
+
+Monthly maintenance settings default to 10 silver per non-LEAD man and 50 per
+LEAD. Both settings dialogs expose these positive integer values. Configuration
+persists them as `maintenancePerMan` and `maintenancePerLeader`; older files
+receive the defaults when loaded. The Maintenance overview uses these rates
+without deducting maintenance from simulated inventories. `AppConfigTests.cpp` covers invalid maintenance
+costs and preservation of the configured cost on rejection without filesystem
+operations.
+
+`Function/MapUtilsTests.cpp` covers the 9 o'clock unit-presence marker using
+mocked units, repositories, and main-faction attitudes. Red (creature, hostile,
+or unfriendly) takes priority over gray (neutral or unknown affiliation), which
+takes priority over green (friendly or allied). Main-faction units do not create
+a marker. Declared attitudes override the main faction's default attitude;
+unknown affiliations remain gray regardless of that default.
+
 `Data/BattleTests.cpp` covers identifier word ordering, zero-padding, unsigned
 boundaries, source failures, and separation of damaged units, participants,
 and spoils. Identifier words are supplied by a mock; tests do not use real
@@ -114,6 +239,14 @@ STUDY accepts only exact skill identifier tokens, matched case-insensitively.
 Prefixes, display names, and punctuation-wrapped tokens are rejected without
 charging silver, advancing skills, or receiving a TEACH bonus. Invalid skill
 operands produce a syntax-error warning for regular and new units.
+
+Unknown four-letter STUDY tokens are accepted without an unknown-skill warning,
+even when absent from learned skills and the magic-only can-study list. Their
+cost is estimated at 10 silver per person-month in previews and affordability
+warnings, and normal training/TEACH advancement is previewed. Known skills retain
+their reported cost and prerequisite checks. Prefixes and punctuation remain
+invalid. `Function/OrderWarningServiceTests.cpp` covers acceptance and estimated
+affordability; command tests cover charging, training, NEW units, and TEACH.
 
 `Data/DataSerializerTests.cpp` tests saving and loading independently, with
 one named scenario per `[DataSerializer]` case. Related fields from the same
@@ -223,6 +356,34 @@ rejected in both simulation and outgoing-transfer previews.
 not simulated. Item-class operands are accepted syntactically; class-transfer
 simulation remains a separate task.
 
+GIVE warnings identify a missing item after a quantity or ALL, including NEW
+targets and repeating orders; `GIVE unit UNIT` remains valid without an item.
+Transfers of men to a mage (exactly one LEAD and a learned magic skill), and
+transfers of non-LEAD men to a unit containing LEAD, produce recipient-specific
+warnings. Checks include NEW recipients, ALL/EXCEPT quantities, and prior
+transfers to the recipient. Zero transfers and self-transfers do not trigger
+these recipient warnings. Recipient warnings do not change transfer previews
+or the existing inventory-accounting behavior. These scenarios use mocked collaborators in
+`Function/OrderWarningServiceTests.cpp`; missing-item diagnostics are covered in
+`Function/OrderParsingUtilsTests.cpp`. The NEW-unit faction getter is virtual
+so mocks need not query the production singleton.
+GIVE scenarios expecting no warnings include a WORK order to satisfy the
+independent month-long-order requirement.
+The warning fixture supplies one peasant by default; scenarios needing an
+empty or men-less inventory set it explicitly.
+
+All main-faction units, including NEW units, warn `unit has items but no men`
+when their full projected post-command inventory contains positive item
+quantities but no men. This uses the shared command simulation, including
+BUY recruitment and silver received through GIVE/TAKE, rather than only the
+transfer-checking snapshot or cached after-orders values. No transfer order
+is required. Completely empty inventories and zero-count entries do not trigger
+this warning; incoming or recruited men can resolve it. A BUY order that cannot
+obtain any men does not exempt a unit whose projected inventory still has
+positive items but no men. Regression scenarios cover funded NEW-unit recruitment,
+BUY ALL, unavailable recruits, and recruitment into existing units with mocked
+repositories. Warning checks do not change reported inventories.
+
 TAKE requires `FROM` and accepts only:
 
 ```text
@@ -261,7 +422,15 @@ Each scenario is an independently reported case tagged `[MonthUtils]`.
 
 `Function/OrderChecksUtilsTests.cpp` covers order-check callback sequencing,
 selected-unit refresh behavior, and previous/next warning navigation across
-regular and new units. Cases are tagged `[OrderChecksUtils]`.
+regular and NEW units. Navigation preserves the unit type and full (x,y,z)
+target instead of resolving a bare number back to whichever unit matches.
+NEW numbers can coincide with regular units or repeat across regions and levels;
+each distinct unit is visited once, regardless of its warning count. Both map
+UIs resolve that exact target before selecting its row and centering the map,
+so NEW warnings do not redirect to unrelated regular units or another NEW unit's
+location. Regressions use mocked units and repositories and include same-number
+collisions, region/level disambiguation, navigation wraparound, and empty warning lists.
+Cases are tagged `[OrderChecksUtils]`.
 
 `Function/OrderItemTokenUtilsTests.cpp` covers item token resolution,
 unit-reference consumption, and item tokens collected from supported orders.
@@ -312,6 +481,35 @@ needed are the rounded-up maximum minus current taxers, clamped to zero; a
 remaining requirement of 0.1 person displays as 1. Configured tax rates
 determine maximum and potential taxers and tax-row severity. Repository collaborators are mocked; cases are tagged
 `[TradeTaxUtils]`.
+
+Trade/Tax also provides a Maintenance mode with three columns: coordinates,
+maintenance needed, and available silver. It groups current-period main-faction
+units and NEW units by their projected end-of-movement (x,y,z), using
+post-command inventories.
+NEW units inherit affiliation from their origin unit. Silver is shared within
+each region, not across coordinates or map levels; negative simulated silver
+is retained. Empty post-command inventories stay empty rather than falling back
+to report inventories. All occupied regions are listed, even if their totals
+are zero. Backgrounds are green only when silver strictly exceeds maintenance;
+exact balances and shortages are red.
+MOVE, ADVANCE, and SAIL use the same rate, destination costs, road discounts,
+capacity/crew checks, water restrictions, coastal entry/exit rules, flying
+classification, and horizontal wrapping as the map arrows. Projection stops
+at the last affordable, permitted step. For this overview only, missing region
+information and unknown movement costs are estimated at cost 1 instead of
+stopping at a gray arrow; known terrain restrictions still apply. The map
+keeps its existing gray arrows and information warnings.
+Units remaining aboard follow their fleet owner's sailing destination, including
+NEW units and units boarding that fleet. Units leaving it are projected
+independently. NEW units read their own FORM block rather than the origin's
+movement orders. Men and silver both move to the projected region, where they
+are pooled with residents; regions with no remaining units disappear from
+the overview. No unit's reported coordinates or inventory are changed.
+Both UI profiles use the same calculation and current configured ordinary/LEAD
+maintenance rates. `[Maintenance]` tests cover pooling, rates, movement budgets,
+roads, unknown-cost estimates, FORM isolation, passengers, boarding/leaving,
+coastal and flying rules, wrapping, period/faction filtering, empty inventories,
+negative balances, and large totals with mocked collaborators.
 
 Trade/Tax's Tax mode keeps its existing region list in the left half and shows
 the selected region's shared tax summary and taxing-unit table in the right half.

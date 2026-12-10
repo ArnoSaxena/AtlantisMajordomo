@@ -22,7 +22,7 @@
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
 #include "Data/Structure.hpp"
 #include "Data/AppData.hpp"
-#include "Function/StringUtils.hpp"
+#include "Function/UnitCapacityUtils.hpp"
 
 Structure::Structure(int structureId,
                     int xCoordinate,
@@ -87,40 +87,7 @@ const std::map<std::wstring, int>& Structure::getFleetItemsAfterOrders() const
 
 bool Structure::isFlying() const
 {
-  AppData& appData = AppData::getInstance();
-  const StructInfo* structInfo = appData.structInfoRepository().findByType(structureType_);
-  if (!structInfo)
-  {
-    return false;
-  }
-
-  const std::wstring lowerType = StringUtils::toLower(structureType_);
-  if (lowerType != L"fleet")
-  {
-    return structInfo->protoIsFlying();
-  }
-
-  if (fleetItems_.empty())
-  {
-    return false;
-  }
-
-  const StructInfoRepository& structInfoRepository = appData.structInfoRepository();
-  for (const auto& [itemToken, amount] : fleetItems_)
-  {
-    if (amount <= 0)
-    {
-      continue;
-    }
-
-    const StructInfo* shipStructInfo = structInfoRepository.findByItemIdentifierToken(itemToken);
-    if (!shipStructInfo || !shipStructInfo->protoIsFlying())
-    {
-      return false;
-    }
-  }
-
-  return true;
+  return UnitCapacityUtils::isFlyingShip(*this, AppData::getInstance());
 }
 
 bool Structure::isClosed() const

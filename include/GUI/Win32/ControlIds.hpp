@@ -98,8 +98,12 @@ constexpr int kSettingsMainFactionUnitColorEdit = 5026;
 constexpr int kSettingsOtherFactionUnitColorEdit = 5027;
 constexpr int kSettingsAlternateUnitRowBackgroundColorEdit = 5028;
 constexpr int kSettingsGuardedRegionBorderColorEdit = 5029;
+constexpr int kSettingsCreatureFactionNumberEdit = 5030;
+constexpr int kSettingsMaintenancePerManEdit = 5031;
+constexpr int kSettingsMaintenancePerLeaderEdit = 5032;
+constexpr int kSettingsMovementCostsTable = 5033;
 
-constexpr std::array<int, 61> kAll = {
+constexpr std::array<int, 65> kAll = {
   kMainTabView,
   kReportsList,
   kReportsRemoveButton,
@@ -161,6 +165,10 @@ constexpr std::array<int, 61> kAll = {
   kSettingsOtherFactionUnitColorEdit,
   kSettingsAlternateUnitRowBackgroundColorEdit,
   kSettingsGuardedRegionBorderColorEdit,
+  kSettingsCreatureFactionNumberEdit,
+  kSettingsMaintenancePerManEdit,
+  kSettingsMaintenancePerLeaderEdit,
+  kSettingsMovementCostsTable,
 };
 
 constexpr bool hasDuplicateControlIds()

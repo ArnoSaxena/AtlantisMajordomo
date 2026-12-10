@@ -26,8 +26,13 @@
 
 #include "Function/MapUtils.hpp"
 
+#include "Data/Faction.hpp"
+#include "Data/AppData.hpp"
 #include "Data/StructInfo.hpp"
+#include "Data/StructInfoRepository.hpp"
 #include "Data/Structure.hpp"
+#include "Data/Unit.hpp"
+#include "Data/UnitRepository.hpp"
 #include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 
@@ -39,6 +44,132 @@
 
 namespace MapUtils
 {
+
+RegionUnitMarkerType resolveRegionUnitMarkerType(const UnitRepository& unitRepository,
+                                                  int regionX,
+                                                  int regionY,
+                                                  int regionZ,
+                                                  const Faction* mainFaction,
+                                                  int creatureFactionNumber)
+{
+  bool hasOtherFaction = false;
+  bool hasFriendlyFaction = false;
+  for (std::size_t unitIndex = 0; unitIndex < unitRepository.size(); ++unitIndex)
+  {
+    const Unit& unit = unitRepository.at(unitIndex);
+    if (unit.getXCoordinate() != regionX ||
+        unit.getYCoordinate() != regionY ||
+        unit.getZCoordinate() != regionZ)
+    {
+      continue;
+    }
+
+    const int factionNumber = unit.getFactionNumber();
+    if (factionNumber == creatureFactionNumber)
+    {
+      return RegionUnitMarkerType::HostileFaction;
+    }
+    if (factionNumber > 0 && mainFaction && factionNumber == mainFaction->getFactionNumber())
+    {
+      continue;
+    }
+    if (factionNumber <= 0 || !mainFaction)
+    {
+      hasOtherFaction = true;
+      continue;
+    }
+
+    const auto& declaredAttitudes = mainFaction->getDeclaredAttitudes();
+    const auto declared = declaredAttitudes.find(factionNumber);
+    const Faction::Attitude attitude = declared != declaredAttitudes.end()
+      ? declared->second
+      : mainFaction->getDefaultAttitude();
+    if (attitude == Faction::Attitude::Hostile || attitude == Faction::Attitude::Unfriendly)
+    {
+      return RegionUnitMarkerType::HostileFaction;
+    }
+    if (attitude == Faction::Attitude::Friendly || attitude == Faction::Attitude::Ally)
+    {
+      hasFriendlyFaction = true;
+    }
+    else
+    {
+      hasOtherFaction = true;
+    }
+  }
+  if (hasOtherFaction)
+  {
+    return RegionUnitMarkerType::OtherFaction;
+  }
+  return hasFriendlyFaction ? RegionUnitMarkerType::FriendlyFaction : RegionUnitMarkerType::None;
+}
+
+RegionMapMarkerData resolveRegionMapMarkerData(
+  int regionX,
+  int regionY,
+  int regionZ,
+  const std::array<POINT, 6>& polygon,
+  POINT center,
+  const std::vector<const Structure*>& structures,
+  const StructInfoRepository& structInfoRepository,
+  const UnitRepository& unitRepository,
+  int shipStructureIdThreshold,
+  bool hasLatestPeriod,
+  int latestMonth,
+  int latestYear,
+  const Faction* mainFaction,
+  int creatureFactionNumber)
+{
+  RegionMapMarkerData markerData;
+  for (const Structure* structure : structures)
+  {
+    if (!structure)
+    {
+      continue;
+    }
+
+    const std::wstring structureType = StringUtils::toLower(structure->getStructureType());
+    markerData.hasCaravanserai = markerData.hasCaravanserai || structureType == L"caravanserai";
+    markerData.hasShaft = markerData.hasShaft || structureType == L"shaft";
+
+    const bool isRoad = !extractRoadDirectionFromStructure(*structure).empty();
+    const StructInfo* info = structInfoRepository.findByType(structure->getStructureType());
+    const bool isShip = (info != nullptr && info->isShip()) ||
+                        structure->getStructureId() > shipStructureIdThreshold;
+    if (isShip && hasLatestPeriod &&
+        (structure->getMonth() != latestMonth || structure->getYear() != latestYear))
+    {
+      continue;
+    }
+
+    markerData.hasShip = markerData.hasShip || isShip;
+    markerData.hasFlyingShip = markerData.hasFlyingShip || (isShip && structure->isFlying());
+    markerData.hasStructureMarker = markerData.hasStructureMarker || (!isRoad && !isShip);
+  }
+
+  const POINT north = getRoadEndpointForDirection(polygon, L"N");
+  const POINT northWest = getRoadEndpointForDirection(polygon, L"NW");
+  const POINT south = getRoadEndpointForDirection(polygon, L"S");
+  const POINT southWest = getRoadEndpointForDirection(polygon, L"SW");
+  const POINT topMidpoint { (north.x + northWest.x) / 2, (north.y + northWest.y) / 2 };
+  const POINT bottomMidpoint { (south.x + southWest.x) / 2, (south.y + southWest.y) / 2 };
+  markerData.structurePosition = {
+    topMidpoint.x + (center.x - topMidpoint.x) / 4,
+    topMidpoint.y + (center.y - topMidpoint.y) / 4
+  };
+  markerData.shipPosition = {
+    bottomMidpoint.x + (center.x - bottomMidpoint.x) / 4,
+    bottomMidpoint.y + (center.y - bottomMidpoint.y) / 4
+  };
+  const POINT west = polygon[0];
+  markerData.unitPosition = {
+    west.x + (center.x - west.x) / 4,
+    west.y + (center.y - west.y) / 4
+  };
+  markerData.unitMarkerType = resolveRegionUnitMarkerType(
+    unitRepository, regionX, regionY, regionZ, mainFaction, creatureFactionNumber);
+  return markerData;
+}
 
 std::array<POINT, 6> buildHexagonPolygon(int centerX, int centerY, int hexWidth)
 {
@@ -301,6 +432,82 @@ UnitMovePath calculateUnitMovePath(const std::vector<std::wstring>& originOrders
   return {};
 }
 
+std::vector<MoveStepState> evaluateMovePath(
+  const UnitMovePath& path, int z, int movementPoints, bool canSwim,
+  const AppData& appData, const std::optional<HorizontalWrap>& wrap,
+  bool forceUnreachable, bool flyingShip, UnknownMovementPolicy unknownPolicy)
+{
+  std::vector<MoveStepState> states;
+  const bool estimateUnknown = unknownPolicy == UnknownMovementPolicy::EstimateCostOne;
+  int remaining = (std::max)(0, movementPoints);
+  auto state = forceUnreachable ? MoveStepState::Unreachable : MoveStepState::Reachable;
+  const auto normalizeX = [&](int x)
+  {
+    return wrap ? wrapMapXCoordinate(x, wrap->minX, wrap->maxX) : x;
+  };
+  for (std::size_t index = 1; index < path.coordinates.size(); ++index)
+  {
+    int cost = 1;
+    if (state == MoveStepState::Reachable && path.isSail)
+    {
+      const auto& start = path.coordinates[index - 1];
+      const auto& end = path.coordinates[index];
+      const Region* origin = appData.regionRepository().findByCoordinates(normalizeX(start.first), start.second, z);
+      const Region* destination = appData.regionRepository().findByCoordinates(normalizeX(end.first), end.second, z);
+      if (!origin || !destination)
+      {
+        if (!estimateUnknown)
+          state = MoveStepState::Unknown;
+        else if (!flyingShip && origin && !origin->isWater() &&
+                 index > 1 && end != path.coordinates[index - 2])
+          state = MoveStepState::Unreachable;
+      }
+      else if (!flyingShip && !origin->isWater() &&
+               (!destination->isWater() || (index > 1 && end != path.coordinates[index - 2])))
+        state = MoveStepState::Unreachable;
+    }
+    if (state == MoveStepState::Reachable && !path.isSail)
+    {
+      const auto& [x, y] = path.coordinates[index];
+      const Region* destination = appData.regionRepository().findByCoordinates(normalizeX(x), y, z);
+      if (!destination)
+      {
+        if (!estimateUnknown)
+          state = MoveStepState::Unknown;
+      }
+      else if (!canSwim && destination->isWater())
+      {
+        state = MoveStepState::Unreachable;
+      }
+      else
+      {
+        const auto& [originX, originY] = path.coordinates[index - 1];
+        const Region* origin = appData.regionRepository().findByCoordinates(normalizeX(originX), originY, z);
+        cost = origin
+          ? destination->getMovementCost(*origin, appData.appConfig(), appData.structureRepository(),
+                                        false, wrap ? static_cast<long long>(wrap->maxX) - wrap->minX + 1 : 0)
+          : destination->getMovementCost(appData.appConfig());
+        if (cost == -1)
+        {
+          if (estimateUnknown)
+            cost = 1;
+          else
+            state = MoveStepState::Unknown;
+        }
+      }
+    }
+    if (state == MoveStepState::Reachable)
+    {
+      if (cost > remaining)
+        state = MoveStepState::Unreachable;
+      else
+        remaining -= cost;
+    }
+    states.push_back(state);
+  }
+  return states;
+}
+
 int wrapMapXCoordinate(int xCoordinate, int minX, int maxX)
 {
   const long long width = static_cast<long long>(maxX) - minX + 1;
@@ -361,6 +568,27 @@ std::optional<HorizontalWrap> findHorizontalWrap(int regionX, int regionY,
   return std::nullopt;
 }
 
+std::optional<HorizontalWrap> findHorizontalWrap(const std::vector<const Region*>& regions)
+{
+  if (regions.empty())
+    return std::nullopt;
+  int minX = regions.front()->getXCoordinate();
+  int maxX = minX;
+  for (const Region* region : regions)
+  {
+    minX = (std::min)(minX, region->getXCoordinate());
+    maxX = (std::max)(maxX, region->getXCoordinate());
+  }
+  for (const Region* region : regions)
+  {
+    const auto wrap = findHorizontalWrap(
+      region->getXCoordinate(), region->getYCoordinate(), region->getRegionReport());
+    if (wrap && minX >= wrap->minX && maxX <= wrap->maxX)
+      return wrap;
+  }
+  return std::nullopt;
+}
+
 std::vector<int> wrappedVisualColumns(int regionX, int mapMinX, int mapMaxX,
                                       int leftPadding, int rightPadding,
                                       const std::optional<HorizontalWrap>& wrap)
@@ -384,6 +612,29 @@ std::vector<int> wrappedVisualColumns(int regionX, int mapMinX, int mapMaxX,
     if (x > mapMaxX) columns.push_back(static_cast<int>(x));
   }
   return columns;
+}
+
+std::vector<MapVisualCoordinate> buildMovePathVisualCoordinates(
+  const std::vector<std::pair<int, int>>& path, int mapMinX, int mapMaxX,
+  int leftPadding, int rightPadding, const std::optional<HorizontalWrap>& wrap)
+{
+  std::vector<MapVisualCoordinate> visuals;
+  for (const auto& [x, y] : path)
+  {
+    const int regionX = wrap ? wrapMapXCoordinate(x, wrap->minX, wrap->maxX) : x;
+    auto columns = wrappedVisualColumns(regionX, mapMinX, mapMaxX, leftPadding, rightPadding, wrap);
+    columns.push_back(regionX);
+    for (const int displayX : columns)
+    {
+      const auto existing = std::find_if(visuals.begin(), visuals.end(), [&](const MapVisualCoordinate& visual)
+      {
+        return visual.regionX == regionX && visual.regionY == y && visual.displayX == displayX;
+      });
+      if (existing == visuals.end())
+        visuals.push_back({ regionX, y, displayX });
+    }
+  }
+  return visuals;
 }
 
 std::vector<std::pair<std::size_t, std::size_t>> findMovePathVisualSegments(

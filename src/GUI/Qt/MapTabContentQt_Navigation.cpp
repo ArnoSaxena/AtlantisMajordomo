@@ -100,6 +100,25 @@ void MapTabContentQt::selectUnitInMap(int unitNumber)
     focusUnit(unitNumber, context);
 }
 
+void MapTabContentQt::selectUnitInMap(const UnitSearchUtils::UnitSelectionTarget& target)
+{
+    if (!appData_)
+    {
+        return;
+    }
+
+    UnitSearchUtils::UnitSelectionContext context {};
+    if (!UnitSearchUtils::tryBuildUnitSelectionContext(*appData_, target, context))
+    {
+        QMessageBox::warning(
+            unitSearchEdit_, "Unit Not Found",
+            QString::fromStdWString(UnitSearchUtils::buildUnitNotFoundMessage(target.unitNumber)));
+        return;
+    }
+
+    focusUnit(target.isNewUnit ? -target.unitNumber : target.unitNumber, context);
+}
+
 void MapTabContentQt::focusUnit(int unitNumber, const UnitSearchUtils::UnitSelectionContext& context)
 {
     // Update selected region

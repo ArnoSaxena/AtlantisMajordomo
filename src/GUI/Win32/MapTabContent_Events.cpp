@@ -281,7 +281,7 @@ bool MapTabContent::handleNotify(const NMHDR* hdr)
 
       if (rowItem.lParam == 2)
       {
-        customDraw->clrText = RGB(255, 0, 0);
+        customDraw->clrText = RGB(255, 165, 0);
         customDraw->clrTextBk = CLR_DEFAULT;
         notifyResult_ = CDRF_NEWFONT;
         return true;
@@ -598,11 +598,10 @@ bool MapTabContent::handleNotify(const NMHDR* hdr)
 
       if (customDraw->iSubItem == kDamagedSubItem)
       {
-        int latestBattleMonth = 0;
-        int latestBattleYear = 0;
-        const bool isDamaged = unit && appData_ &&
-          appData_->battleRepository().getLatestPeriod(latestBattleMonth, latestBattleYear) &&
-          appData_->battleRepository().isUnitDamagedInAnyBattleForPeriod(unitNumber, latestBattleMonth, latestBattleYear);
+        wchar_t damagedIndicator[2] = {};
+        ListView_GetItemText(unitsList_, row, kDamagedSubItem,
+                             damagedIndicator, static_cast<int>(std::size(damagedIndicator)));
+        const bool isDamaged = damagedIndicator[0] == L'x';
         if (isDamaged)
         {
           if (hasFactionRowTextColor)

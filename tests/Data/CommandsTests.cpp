@@ -927,7 +927,42 @@ TEST_CASE_METHOD(CommandsFixture, "Commands STUDY records insufficient silver wi
   CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, unit).empty());
 }
 
-TEST_CASE_METHOD(CommandsFixture, "Commands STUDY ignores an unknown skill", "[Commands]")
+TEST_CASE_METHOD(CommandsFixture, "Commands STUDY estimates an unknown skill at ten silver per person", "[Commands]")
+{
+  orders.add(1, L"study weap");
+
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 80);
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, unit).at(L"WEAP") == 30);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands unknown-skill STUDY does not advance when the estimated cost is unaffordable", "[Commands]")
+{
+  unit.items[L"SILV"] = 5;
+  orders.add(1, L"STUDY WEAP");
+
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == -15);
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, unit).empty());
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands new-unit STUDY estimates the cost of an unknown skill", "[Commands]")
+{
+  useNew();
+  orders.add(1, L"STUDY WEAP", true);
+
+  CHECK(Commands::calculateAfterCommandItemCountsForUnitNew(data, newUnit).at(L"SILV") == 80);
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnitNew(data, newUnit).at(L"WEAP") == 30);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands STUDY keeps a known skill's reported cost", "[Commands]")
+{
+  combat.cost = 25;
+  orders.add(1, L"STUDY COMB");
+
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 50);
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, unit).at(L"COMB") == 30);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands STUDY rejects an operand that is not a skill token", "[Commands]")
 {
   orders.add(1, L"STUDY UNKNOWN");
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit) == unit.items);
@@ -1043,6 +1078,17 @@ TEST_CASE_METHOD(CommandsFixture, "Commands TEACH adds a bonus before the studen
   orders.add(1, L"TEACH 2");
   orders.add(2, L"STUDY COMB");
   CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).at(L"COMB") == 60);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TEACH supports a student's unknown-skill STUDY order", "[Commands]")
+{
+  useOther();
+  unit.skills = {{ L"WEAP", 90 }};
+  orders.add(1, L"TEACH 2");
+  orders.add(2, L"STUDY weap");
+
+  CHECK(Commands::calculateAfterCommandSkillDaysForUnit(data, other).at(L"WEAP") == 60);
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, other).at(L"SILV") == 80);
 }
 
 TEST_CASE_METHOD(CommandsFixture, "Commands TEACH rejects a student's abbreviated STUDY skill", "[Commands]")

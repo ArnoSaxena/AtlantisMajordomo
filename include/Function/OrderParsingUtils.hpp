@@ -29,14 +29,31 @@
 #include <vector>
 
 class AppData;
+class Skill;
 
 namespace OrderParsingUtils
 {
+struct StudySkill
+{
+  std::wstring token;
+  const Skill* definition { nullptr };
+  int studyCost { 10 };
+};
+
+// Unknown four-letter tokens are valid; their study cost is estimated at 10.
+bool tryResolveStudySkill(const AppData& appData, const std::wstring& operand, StudySkill& result);
+
 enum class WarningGiveMode
 {
   Quantity,
   All,
   AllExcept
+};
+
+enum class GiveTakeParseError
+{
+  None,
+  MissingItem
 };
 
 struct WarningGiveTakeOrder
@@ -82,7 +99,8 @@ std::wstring findMonthLongOrderText(const std::vector<std::wstring>& orders);
  * is not performed here. A single leading @ is a repeat marker, never a comment.
  * TAKE requires FROM before the unit and accepts the item-transfer forms only.
  */
-bool tryParseGiveTakeOrder(const std::wstring& orderLine, WarningGiveTakeOrder& parsedOrder);
+bool tryParseGiveTakeOrder(const std::wstring& orderLine, WarningGiveTakeOrder& parsedOrder,
+                          GiveTakeParseError* error = nullptr);
 
 /**
  * TRANSPORT accepts unit quantity item, unit ALL item, or unit ALL item EXCEPT amount.

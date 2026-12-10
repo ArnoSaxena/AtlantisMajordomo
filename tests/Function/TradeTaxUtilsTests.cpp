@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -133,6 +134,16 @@ public:
 class ReportRepositoryMock : public ReportRepository
 {
 public:
+  bool getLatestPeriod(int& month, int& year) const override
+  {
+    month = cachedMonth;
+    year = cachedYear;
+    return cachedYear > 0;
+  }
+
+  int cachedMonth { 0 };
+  int cachedYear { 0 };
+
   void addPeriod(int month, int year)
   {
     reports.emplace_back();
@@ -154,9 +165,49 @@ private:
   std::vector<Report> reports;
 };
 
+class MaintenanceManItemMock : public Item
+{
+public:
+  explicit MaintenanceManItemMock(std::wstring token)
+    : Item(token, token, 0, false, false, false, false, false, 0, 0, 0, 0, 0, true),
+      token_(std::move(token)) {}
+
+  const std::wstring& getIdentifierToken() const override { return token_; }
+  bool isMan() const override { return true; }
+
+private:
+  std::wstring token_;
+};
+
+class MaintenanceShipItemMock : public Item
+{
+public:
+  MaintenanceShipItemMock(std::wstring token, int speed, bool flying)
+    : Item(token, token, 0, false, false, false, false, false,
+           speed, 0, 0, 100, flying ? 100 : 0, false),
+      token_(std::move(token)), speed_(speed) {}
+  const std::wstring& getIdentifierToken() const override { return token_; }
+  int getShipSpeedHexesPerMonth() const override { return speed_; }
+private:
+  std::wstring token_;
+  int speed_;
+};
+
 class ItemRepositoryMock : public ItemRepository
 {
 public:
+  int calculateMoves(const std::map<std::wstring, int>&) const override { return movementPoints; }
+  int calculateTotalWeight(const std::map<std::wstring, int>&) const override { return calculatedWeight; }
+  int movementPoints { 3 };
+  int calculatedWeight { 0 };
+
+  void addShipItem(const std::wstring& token, int speed, bool flying, int requiredSailing = 0)
+  {
+    auto ship = std::make_unique<MaintenanceShipItemMock>(token, speed, flying);
+    ship->setShipSailingSkillRequired(requiredSailing);
+    items.push_back(std::move(ship));
+  }
+
   int calculateManItemCount(const std::map<std::wstring, int>& itemCounts) const override
   {
     const auto men = itemCounts.find(L"TEST_MEN");
@@ -168,6 +219,11 @@ public:
     items.push_back(std::make_unique<Item>(
       std::move(token), std::move(name), 0, false, false, false, isResource, false,
       0, 0, 0, 0, 0, false));
+  }
+
+  void addManItem(std::wstring token)
+  {
+    items.push_back(std::make_unique<MaintenanceManItemMock>(std::move(token)));
   }
 
   const Item* findByIdentifierToken(const std::wstring& token) const override
@@ -201,6 +257,9 @@ private:
 class RegionRepositoryMock : public RegionRepository
 {
 public:
+  std::size_t size() const override { return regions.size(); }
+  const Region& at(std::size_t index) const override { return *regions.at(index); }
+
   Region& addRegion(int x,
                     int y,
                     int z,
@@ -259,10 +318,11 @@ public:
                 int z,
                 int month,
                 int year,
-                std::vector<std::wstring> orders = {})
+                std::vector<std::wstring> orders = {},
+                int structureId = 0)
   {
     auto unit = std::make_unique<UnitMock>(
-      unitNumber, L"Test Unit", factionNumber, 0, x, y, z,
+      unitNumber, L"Test Unit", factionNumber, structureId, x, y, z,
       std::map<std::wstring, int>{},
       0, 0, 0, 0, 0,
       std::map<std::wstring, int>{},
@@ -336,6 +396,53 @@ private:
   std::vector<std::unique_ptr<UnitNew>> units;
 };
 
+class MaintenanceStructureMock : public Structure
+{
+public:
+  MaintenanceStructureMock(int id, int x, int y, int z, std::wstring type,
+                           int owner, std::map<std::wstring, int> ships)
+    : Structure(id, x, y, z, std::move(type), L"", false, 6, 10)
+  {
+    setOwnerUnitId(owner);
+    setFleetItems(std::move(ships));
+  }
+  bool isFlying() const override { return false; }
+};
+
+class StructureRepositoryMock : public StructureRepository
+{
+public:
+  void addStructure(int id, int x, int y, int z, std::wstring type,
+                    int owner = 0, std::map<std::wstring, int> ships = {})
+  {
+    structures.push_back(std::make_unique<MaintenanceStructureMock>(
+      id, x, y, z, std::move(type), owner, std::move(ships)));
+  }
+  const Structure* findByIdAndCoordinates(int id, int x, int y, int z) const override
+  {
+    for (const auto& structure : structures)
+      if (structure->getStructureId() == id && structure->getXCoordinate() == x &&
+          structure->getYCoordinate() == y && structure->getZCoordinate() == z)
+        return structure.get();
+    return nullptr;
+  }
+  std::size_t size() const override { return structures.size(); }
+  const Structure& at(std::size_t index) const override { return *structures.at(index); }
+private:
+  std::vector<std::unique_ptr<MaintenanceStructureMock>> structures;
+};
+
+class StructInfoRepositoryMock : public StructInfoRepository
+{
+public:
+  const StructInfo* findByType(const std::wstring& type) const override
+  {
+    return type == L"Fleet" ? &fleet : nullptr;
+  }
+private:
+  StructInfo fleet { L"Fleet", 0, 0, true, false };
+};
+
 struct TradeTaxUtilsFixture
 {
   ReportRepositoryMock reports;
@@ -347,8 +454,8 @@ struct TradeTaxUtilsFixture
   UnitNewRepositoryMock newUnits;
   EmptyRepositoryMock<BattleRepository> battles;
   EmptyRepositoryMock<EventRepository> events;
-  EmptyRepositoryMock<StructureRepository> structures;
-  EmptyRepositoryMock<StructInfoRepository> structureInfo;
+  StructureRepositoryMock structures;
+  StructInfoRepositoryMock structureInfo;
   EmptyRepositoryMock<OrderRepository> orders;
   AppData appData{
     AppData::Repositories{
@@ -366,9 +473,456 @@ struct TradeTaxUtilsFixture
       orders
     }
   };
+
+  Region& movementRegion(int x, int y, const std::wstring& terrain = L"plain")
+  {
+    Region& region = regions.addRegion(x, y, 1, 6, 10, 0, 0);
+    region.setRegionType(terrain);
+    return region;
+  }
+
+  Unit& sailingOwner(std::vector<std::wstring> orders, int speed = 3, bool flying = false,
+                     int requiredSailing = 0)
+  {
+    items.addManItem(L"PEAS");
+    const std::wstring token = flying ? L"AIRS" : L"BOAT";
+    items.addShipItem(token, speed, flying, requiredSailing);
+    structures.addStructure(99, 4, 5, 1, L"Fleet", 1, {{token, 1}});
+    Unit& owner = units.addUnit(1, 42, 4, 5, 1, 6, 10, std::move(orders), 99);
+    owner.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 20}});
+    return owner;
+  }
 };
 
 } // namespace
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance pools post-command men and silver across a region", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  items.addManItem(L"LEAD");
+  Unit& poor = units.addUnit(1, 42, 4, 5, 1, 6, 10);
+  poor.setItems({ { L"PEAS", 100 }, { L"SILV", 900 } });
+  poor.setItemsAfterOrders({ { L"PEAS", 3 }, { L"WOOD", 1000 } });
+  Unit& rich = units.addUnit(2, 42, 4, 5, 1, 6, 10);
+  rich.setItemsAfterOrders({ { L"LEAD", 2 }, { L"SILV", 150 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  const auto& row = rows.at(0);
+  CHECK(row.coordinates == L"(4,5)");
+  CHECK(row.requiredSilver == 130);
+  CHECK(row.availableSilver == 150);
+  CHECK(row.severity == TradeTaxUtils::RowSeverity::Green);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance colors an exact balance red", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 5, 1, 6, 10).setItemsAfterOrders({ { L"PEAS", 1 }, { L"SILV", 10 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).severity == TradeTaxUtils::RowSeverity::Red);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance colors a shortage red", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 5, 1, 6, 10).setItemsAfterOrders({ { L"PEAS", 2 }, { L"SILV", 19 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).severity == TradeTaxUtils::RowSeverity::Red);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance uses configured ordinary and leader rates", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  items.addManItem(L"LEAD");
+  units.addUnit(1, 42, 4, 5, 1, 6, 10).setItemsAfterOrders({ { L"PEAS", 3 }, { L"LEAD", 1 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 12, 65);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).requiredSilver == 101);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance pools NEW units independently of matching regular unit numbers", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  items.addManItem(L"LEAD");
+  Unit& origin = units.addUnit(7, 42, 4, 5, 1, 6, 10);
+  origin.setItemsAfterOrders({ { L"LEAD", 1 }, { L"SILV", 40 } });
+  UnitNew& child = newUnits.addNewUnit(7, 4, 5, 1, 6, 10, 7);
+  child.setItemsAfterOrders({ { L"PEAS", 2 }, { L"SILV", 80 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  const auto& row = rows.at(0);
+  CHECK(row.requiredSilver == 70);
+  CHECK(row.availableSilver == 120);
+  CHECK(row.severity == TradeTaxUtils::RowSeverity::Green);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance does not share silver between different regions", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 5, 1, 6, 10).setItemsAfterOrders({ { L"PEAS", 2 } });
+  units.addUnit(2, 42, 6, 7, 1, 6, 10).setItemsAfterOrders({ { L"SILV", 100 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 2);
+  const auto& poorRegion = rows.at(0);
+  const auto& richRegion = rows.at(1);
+  CHECK(poorRegion.coordinates == L"(4,5)");
+  CHECK(poorRegion.availableSilver == 0);
+  CHECK(poorRegion.severity == TradeTaxUtils::RowSeverity::Red);
+  CHECK(richRegion.coordinates == L"(6,7)");
+  CHECK(richRegion.availableSilver == 100);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance does not share silver across map levels", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 5, 1, 6, 10).setItemsAfterOrders({ { L"PEAS", 1 } });
+  units.addUnit(2, 42, 4, 5, 2, 6, 10).setItemsAfterOrders({ { L"SILV", 100 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 2);
+  const auto& surface = rows.at(0);
+  const auto& underground = rows.at(1);
+  CHECK(surface.coordinates == L"(4,5)");
+  CHECK(surface.requiredSilver == 10);
+  CHECK(surface.availableSilver == 0);
+  CHECK(surface.severity == TradeTaxUtils::RowSeverity::Red);
+  CHECK(underground.coordinates == L"(4,5,2)");
+  CHECK(underground.availableSilver == 100);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance pools moving units and their silver with destination residents", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  items.addManItem(L"LEAD");
+  Unit& mover = units.addUnit(1, 42, 4, 5, 1, 6, 10, { L"MOVE N NE" });
+  mover.setItemsAfterOrders({ { L"PEAS", 1 }, {L"SILV", 20} });
+  units.addUnit(2, 42, 5, 2, 1, 6, 10).setItemsAfterOrders({{L"LEAD", 1}, {L"SILV", 50}});
+  movementRegion(4, 3);
+  movementRegion(5, 2);
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(5,2)");
+  CHECK(rows.at(0).requiredSilver == 60);
+  CHECK(rows.at(0).availableSilver == 70);
+  CHECK(rows.at(0).severity == TradeTaxUtils::RowSeverity::Green);
+  CHECK(mover.getYCoordinate() == 5);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance stops at the last affordable movement step", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 7, 1, 6, 10, {L"MOVE N N N"})
+    .setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 20}});
+  movementRegion(4, 5, L"forest");
+  movementRegion(4, 3, L"forest");
+  movementRegion(4, 1);
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,5)");
+  CHECK(rows.at(0).availableSilver == 20);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance applies connecting-road discounts to ADVANCE", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  items.movementPoints = 1;
+  units.addUnit(1, 42, 4, 5, 1, 6, 10, {L"ADVANCE N N"})
+    .setItemsAfterOrders({{L"PEAS", 1}});
+  movementRegion(4, 5);
+  movementRegion(4, 3, L"forest");
+  movementRegion(4, 1);
+  structures.addStructure(1, 4, 5, 1, L"Road N");
+  structures.addStructure(1, 4, 3, 1, L"Road S");
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,3)");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance estimates an unknown terrain cost as one", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 5, 1, 6, 10, {L"MOVE N N"})
+    .setItemsAfterOrders({{L"PEAS", 1}});
+  movementRegion(4, 3, L"crystal");
+  movementRegion(4, 1, L"forest");
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,1)");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance estimates missing regions without ignoring the movement budget", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 9, 1, 6, 10, {L"MOVE N N N N"})
+    .setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 20}});
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,3)");
+  CHECK(rows.at(0).requiredSilver == 10);
+  CHECK(rows.at(0).availableSilver == 20);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance projects FORM movement separately from its origin", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 5, 1, 6, 10, {L"MOVE N", L"FORM 7", L"ADVANCE NE", L"END"})
+    .setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 20}});
+  newUnits.addNewUnit(7, 4, 5, 1, 6, 10, 1)
+    .setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 30}});
+  movementRegion(4, 3);
+  movementRegion(5, 4);
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 2);
+  CHECK(rows.at(0).coordinates == L"(4,3)");
+  CHECK(rows.at(0).requiredSilver == 10);
+  CHECK(rows.at(0).availableSilver == 20);
+  CHECK(rows.at(1).coordinates == L"(5,4)");
+  CHECK(rows.at(1).requiredSilver == 10);
+  CHECK(rows.at(1).availableSilver == 30);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance leaves overloaded moving units in their origin region", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  items.calculatedWeight = 1;
+  units.addUnit(1, 42, 4, 5, 1, 6, 10, {L"MOVE N"})
+    .setItemsAfterOrders({{L"PEAS", 1}});
+  movementRegion(4, 3);
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,5)");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance does not move a non-swimmer into water", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 5, 1, 6, 10, {L"MOVE N"})
+    .setItemsAfterOrders({{L"PEAS", 1}});
+  movementRegion(4, 3, L"lake");
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,5)");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance moves fleet passengers and their silver with the owner", "[TradeTaxUtils][Maintenance]")
+{
+  sailingOwner({L"SAIL N N N"}, 2);
+  units.addUnit(2, 42, 4, 5, 1, 6, 10, {L"WORK"}, 99)
+    .setItemsAfterOrders({{L"PEAS", 2}, {L"SILV", 30}});
+  movementRegion(4, 5, L"lake");
+  movementRegion(4, 3, L"ocean");
+  movementRegion(4, 1, L"ocean");
+  movementRegion(4, -1, L"ocean");
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,1)");
+  CHECK(rows.at(0).requiredSilver == 30);
+  CHECK(rows.at(0).availableSilver == 50);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance moves newly boarded NEW passengers with the fleet", "[TradeTaxUtils][Maintenance]")
+{
+  sailingOwner({L"SAIL N", L"FORM 7", L"WORK", L"END"});
+  UnitNew& passenger = newUnits.addNewUnit(7, 4, 5, 1, 6, 10, 1);
+  passenger.setFutureStructureId(99);
+  passenger.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 30}});
+  movementRegion(4, 5);
+  movementRegion(4, 3, L"ocean");
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,3)");
+  CHECK(rows.at(0).requiredSilver == 20);
+  CHECK(rows.at(0).availableSilver == 50);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance projects units leaving a sailing fleet independently", "[TradeTaxUtils][Maintenance]")
+{
+  sailingOwner({L"SAIL N"});
+  Unit& leaver = units.addUnit(2, 42, 4, 5, 1, 6, 10, {L"LEAVE", L"MOVE NE"}, 99);
+  leaver.setFutureStructureId(0);
+  leaver.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 30}});
+  movementRegion(4, 5);
+  movementRegion(4, 3, L"ocean");
+  movementRegion(5, 4);
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 2);
+  CHECK(rows.at(0).coordinates == L"(4,3)");
+  CHECK(rows.at(0).availableSilver == 20);
+  CHECK(rows.at(1).coordinates == L"(5,4)");
+  CHECK(rows.at(1).availableSilver == 30);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance cannot use unknown destinations to cross known coastal land", "[TradeTaxUtils][Maintenance]")
+{
+  sailingOwner({L"SAIL N NE"});
+  movementRegion(4, 5, L"ocean");
+  movementRegion(4, 3);
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,3)");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance estimates sailing through missing region information", "[TradeTaxUtils][Maintenance]")
+{
+  sailingOwner({L"SAIL N NE"});
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(5,2)");
+  CHECK(rows.at(0).availableSilver == 20);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance leaves a fleet without sufficient sailing skill in place", "[TradeTaxUtils][Maintenance]")
+{
+  sailingOwner({L"SAIL N"}, 3, false, 1);
+  movementRegion(4, 5, L"ocean");
+  movementRegion(4, 3, L"ocean");
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,5)");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance allows flying fleets to cross land", "[TradeTaxUtils][Maintenance]")
+{
+  sailingOwner({L"SAIL N NE"}, 3, true);
+  movementRegion(4, 5);
+  movementRegion(4, 3, L"forest");
+  movementRegion(5, 2, L"mountain");
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(5,2)");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance normalizes projected destinations across horizontal wrapping", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 10, 20, 1, 6, 10, {L"MOVE NE"})
+    .setItemsAfterOrders({{L"PEAS", 1}});
+  movementRegion(10, 20).setRegionReport(L"Exits:\nNortheast: plain (1,19)");
+  movementRegion(1, 19);
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(1,19)");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance preserves an empty post-command inventory", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  Unit& unit = units.addUnit(1, 42, 4, 5, 1, 6, 10);
+  unit.setItems({ { L"PEAS", 10 }, { L"SILV", 500 } });
+  unit.setItemsAfterOrders({});
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).requiredSilver == 0);
+  CHECK(rows.at(0).availableSilver == 0);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance excludes historical snapshots using the cached latest period", "[TradeTaxUtils][Maintenance]")
+{
+  reports.cachedMonth = 6;
+  reports.cachedYear = 10;
+  items.addManItem(L"PEAS");
+  units.addUnit(1, 42, 4, 5, 1, 5, 10).setItemsAfterOrders({ { L"PEAS", 100 } });
+  units.addUnit(2, 42, 4, 5, 1, 6, 10).setItemsAfterOrders({ { L"PEAS", 1 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).requiredSilver == 10);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance excludes other factions and their NEW units", "[TradeTaxUtils][Maintenance]")
+{
+  units.addUnit(1, 42, 4, 5, 1, 6, 10);
+  units.addUnit(2, 99, 9, 8, 1, 6, 10).setItemsAfterOrders({ { L"SILV", 1000 } });
+  newUnits.addNewUnit(7, 4, 5, 1, 6, 10, 2).setItemsAfterOrders({ { L"SILV", 500 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).coordinates == L"(4,5)");
+  CHECK(rows.at(0).availableSilver == 0);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance retains negative post-command silver", "[TradeTaxUtils][Maintenance]")
+{
+  units.addUnit(1, 42, 4, 5, 1, 6, 10).setItemsAfterOrders({ { L"SILV", -5 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).availableSilver == -5);
+  CHECK(rows.at(0).severity == TradeTaxUtils::RowSeverity::Red);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance totals do not overflow a 32-bit silver amount", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"LEAD");
+  units.addUnit(1, 42, 4, 5, 1, 6, 10).setItemsAfterOrders({ { L"LEAD", 1000000000 } });
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).requiredSilver == 50000000000LL);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance rejects a nonpositive ordinary rate", "[TradeTaxUtils][Maintenance]")
+{
+  CHECK_THROWS_AS(TradeTaxUtils::buildMaintenanceRows(appData, 0, 50), std::invalid_argument);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance rejects a nonpositive leader rate", "[TradeTaxUtils][Maintenance]")
+{
+  CHECK_THROWS_AS(TradeTaxUtils::buildMaintenanceRows(appData, 10, -1), std::invalid_argument);
+}
 
 TEST_CASE_METHOD(TradeTaxUtilsFixture, "Tax report counts people with TAX orders once per unit", "[TradeTaxUtils][TaxReport]")
 {

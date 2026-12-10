@@ -24,6 +24,7 @@
 
 #include "Function/MapUtils.hpp"
 #include "Data/AppData.hpp"
+#include "AppConfig.hpp"
 #include "GUI/Qt/TaxReportViewQt.hpp"
 
 #include <QButtonGroup>
@@ -47,11 +48,11 @@ namespace
 const QColor kSelectedButtonBackgroundColor(0, 96, 32);
 // Selected radio button text.
 const QColor kSelectedButtonTextColor(255, 255, 255);
-// Tax/resource row is fully handled or exhausted.
+// Satisfied tax/resource row, or maintenance with surplus silver.
 const QColor kSatisfiedRowColor(204, 255, 204);
 // Tax row has less than one full potential taxer remaining.
 const QColor kPartialTaxRowColor(255, 245, 180);
-// Tax/resource row still needs attention.
+// Row still needs attention.
 const QColor kAttentionRowColor(255, 210, 210);
 
 QString toQString(const std::wstring& value)
@@ -81,17 +82,20 @@ QColor colorForSeverity(TradeTaxUtils::RowSeverity severity)
 }
 }
 
-TradeTaxTabContentQt::TradeTaxTabContentQt(AppData& appData, QWidget* parent)
+TradeTaxTabContentQt::TradeTaxTabContentQt(AppData& appData, const AppConfig& appConfig, QWidget* parent)
     : QWidget(parent)
     , appData_(&appData)
+    , appConfig_(&appConfig)
 {
     auto* left = new QWidget(this);
     summaryLabel_ = new QLabel("Tax Regions: 0, Trade Regions: 0", left);
 
     taxButton_ = new QPushButton("Tax", left);
     resourcesButton_ = new QPushButton("Resources", left);
+    maintenanceButton_ = new QPushButton("Maintenance", left);
     taxButton_->setCheckable(true);
     resourcesButton_->setCheckable(true);
+    maintenanceButton_->setCheckable(true);
     taxButton_->setChecked(true);
 
     const QString selectedStyle = QString(
@@ -104,17 +108,20 @@ TradeTaxTabContentQt::TradeTaxTabContentQt(AppData& appData, QWidget* parent)
         .arg(kSelectedButtonTextColor.blue());
     taxButton_->setStyleSheet(selectedStyle);
     resourcesButton_->setStyleSheet(selectedStyle);
+    maintenanceButton_->setStyleSheet(selectedStyle);
 
     buttonGroup_ = new QButtonGroup(this);
     buttonGroup_->setExclusive(true);
     buttonGroup_->addButton(taxButton_, 0);
     buttonGroup_->addButton(resourcesButton_, 1);
+    buttonGroup_->addButton(maintenanceButton_, 2);
 
     auto* buttonLayout = new QHBoxLayout();
     buttonLayout->setContentsMargins(0, 0, 0, 0);
     buttonLayout->setSpacing(6);
     buttonLayout->addWidget(taxButton_);
     buttonLayout->addWidget(resourcesButton_);
+    buttonLayout->addWidget(maintenanceButton_);
     buttonLayout->addStretch(1);
 
     table_ = new QTableWidget(left);
@@ -152,7 +159,7 @@ TradeTaxTabContentQt::TradeTaxTabContentQt(AppData& appData, QWidget* parent)
 
     connect(buttonGroup_, &QButtonGroup::idClicked, this, [this](int id)
     {
-        setMode(id == 0 ? Mode::Tax : Mode::Resources);
+        setMode(id == 0 ? Mode::Tax : id == 1 ? Mode::Resources : Mode::Maintenance);
     });
 
     connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int)
@@ -190,6 +197,7 @@ void TradeTaxTabContentQt::setMode(Mode mode)
 
     mode_ = mode;
     reportView_->setVisible(mode_ == Mode::Tax);
+    updateSummaryLabel();
     updateRows(false);
 }
 
@@ -197,6 +205,12 @@ void TradeTaxTabContentQt::updateSummaryLabel()
 {
     if (!appData_ || !summaryLabel_)
     {
+        return;
+    }
+
+    if (mode_ == Mode::Maintenance)
+    {
+        summaryLabel_->setText("Maintenance: pooled silver after movement (unknown costs: 1)");
         return;
     }
 
@@ -225,17 +239,22 @@ void TradeTaxTabContentQt::updateRows(bool preserveSelection)
         const QSignalBlocker blocker(table_);
         table_->clear();
         table_->setRowCount(0);
-        table_->setColumnCount(4);
+        table_->setColumnCount(mode_ == Mode::Maintenance ? 3 : 4);
 
         if (mode_ == Mode::Tax)
         {
             table_->setHorizontalHeaderLabels({ "coordinates", "max tax", "untaxed", "potential taxers" });
             populateTaxRows();
         }
-        else
+        else if (mode_ == Mode::Resources)
         {
             table_->setHorizontalHeaderLabels({ "coordinates", "resource", "max amount", "after com" });
             populateResourceRows();
+        }
+        else
+        {
+            table_->setHorizontalHeaderLabels({ "coordinates", "maintenance needed", "available silver" });
+            populateMaintenanceRows();
         }
         table_->resizeColumnsToContents();
         table_->horizontalHeader()->setStretchLastSection(true);
@@ -319,6 +338,21 @@ void TradeTaxTabContentQt::populateResourceRows()
         table_->setItem(rowIndex, 1, makeItem(toQString(row.resourceToken)));
         table_->setItem(rowIndex, 2, makeItem(QString::number(row.maxAmount)));
         table_->setItem(rowIndex, 3, makeItem(QString::number(row.afterCommandsAmount)));
+        setRowBackground(rowIndex, row.severity);
+    }
+}
+
+void TradeTaxTabContentQt::populateMaintenanceRows()
+{
+    const auto rows = TradeTaxUtils::buildMaintenanceRows(
+        *appData_, appConfig_->getMaintenancePerMan(), appConfig_->getMaintenancePerLeader());
+    table_->setRowCount(static_cast<int>(rows.size()));
+    for (int rowIndex = 0; rowIndex < static_cast<int>(rows.size()); ++rowIndex)
+    {
+        const auto& row = rows[static_cast<std::size_t>(rowIndex)];
+        table_->setItem(rowIndex, 0, makeItem(toQString(row.coordinates)));
+        table_->setItem(rowIndex, 1, makeItem(QString::number(static_cast<qlonglong>(row.requiredSilver))));
+        table_->setItem(rowIndex, 2, makeItem(QString::number(static_cast<qlonglong>(row.availableSilver))));
         setRowBackground(rowIndex, row.severity);
     }
 }

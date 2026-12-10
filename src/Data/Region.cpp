@@ -21,9 +21,75 @@
  
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
 #include "Data/Region.hpp"
+#include "Data/AppData.hpp"
+#include "Function/MapUtils.hpp"
+#include "Function/StringUtils.hpp"
 
 #include <map>
 #include <utility>
+
+namespace
+{
+bool hasRoadTowards(const Region& source, const Region& target,
+                    const StructureRepository& structures, long long xWrapWidth)
+{
+  for (std::size_t index = 0; index < structures.size(); ++index)
+  {
+    const Structure& structure = structures.at(index);
+    if (structure.getXCoordinate() != source.getXCoordinate() ||
+        structure.getYCoordinate() != source.getYCoordinate() ||
+        structure.getZCoordinate() != source.getZCoordinate())
+      continue;
+
+    const auto direction = MapUtils::normalizeHexDirection(
+      MapUtils::extractRoadDirectionFromStructure(structure));
+    if (direction.empty())
+      continue;
+
+    const auto path = MapUtils::calculateMovePathCoordinates(
+      source.getXCoordinate(), source.getYCoordinate(), { direction });
+    const long long deltaX = static_cast<long long>(path.back().first) - target.getXCoordinate();
+    const bool matchesX = deltaX == 0 || (xWrapWidth > 0 && deltaX % xWrapWidth == 0);
+    if (matchesX &&
+        path.back().second == target.getYCoordinate())
+      return true;
+  }
+  return false;
+}
+}
+
+int Region::getMovementCost(bool sailing) const
+{
+  if (sailing)
+    return 1;
+  return getMovementCost(AppData::getInstance().appConfig());
+}
+
+int Region::getMovementCost(const AppConfig& config, bool sailing) const
+{
+  return sailing ? 1 : config.getRegionMovementCost(getRegionType());
+}
+
+int Region::getMovementCost(const Region& origin, bool sailing) const
+{
+  if (sailing)
+    return 1;
+  const auto& appData = AppData::getInstance();
+  return getMovementCost(origin, appData.appConfig(), appData.structureRepository());
+}
+
+int Region::getMovementCost(const Region& origin, const AppConfig& config,
+                            const StructureRepository& structures, bool sailing,
+                            long long xWrapWidth) const
+{
+  const int cost = getMovementCost(config, sailing);
+  if (cost <= 1 || origin.getZCoordinate() != getZCoordinate())
+    return cost;
+  if (hasRoadTowards(origin, *this, structures, xWrapWidth) &&
+      hasRoadTowards(*this, origin, structures, xWrapWidth))
+    return cost / 2 + cost % 2;
+  return cost;
+}
 
 Region::Region(int xCoordinate,
               int yCoordinate,
@@ -203,9 +269,10 @@ const std::vector<std::wstring>& Region::getExitDirections() const
   return exitDirections_;
 }
 
-bool Region::isOcean() const
+bool Region::isWater() const
 {
-  return regionType_ == L"ocean";
+  const auto terrain = StringUtils::toLower(StringUtils::trimWhitespace(getRegionType()));
+  return terrain == L"ocean" || terrain == L"lake";
 }
 
 void Region::setRegionReport(std::wstring regionReport)

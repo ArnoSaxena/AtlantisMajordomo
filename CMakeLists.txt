@@ -224,6 +224,7 @@ if(ATLANTIS_BUILD_TESTS)
   set(TEST_COMMON_SOURCES ${COMMON_SOURCES})
   list(REMOVE_ITEM TEST_COMMON_SOURCES src/Main.cpp)
   add_executable(AtlantisMajordomoTests
+    tests/AppConfigTests.cpp
     tests/GUI/MapLayoutPolicyTests.cpp
     tests/GUI/UnitFlagDisplayPolicyTests.cpp
     tests/GUI/UiProfilePolicyTests.cpp

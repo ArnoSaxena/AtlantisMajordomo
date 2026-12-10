@@ -23,6 +23,7 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +39,7 @@ class AppConfig
 {
 public:
   AppConfig();
+  explicit AppConfig(const std::wstring& configFilePath);
 
   /**
   * @brief Gets the directory containing the running executable.
@@ -163,6 +165,29 @@ public:
     * @brief Sets silver collected per taxing person; nonpositive values throw.
     */
     void setTaxPerMan(int taxPerMan);
+
+    /** Monthly silver maintenance per non-LEAD man (default 10). */
+    int getMaintenancePerMan() const;
+    void setMaintenancePerMan(int maintenancePerMan);
+
+    /** Monthly silver maintenance per LEAD (default 50). */
+    int getMaintenancePerLeader() const;
+    void setMaintenancePerLeader(int maintenancePerLeader);
+
+    const std::map<std::wstring, int>& getRegionMovementCosts() const;
+    int getRegionMovementCost(const std::wstring& regionType) const;
+    void setRegionMovementCost(const std::wstring& regionType, int cost);
+    bool registerRegionType(const std::wstring& regionType);
+
+    /**
+    * @brief Gets the faction number used to mark creature factions.
+    */
+    int getCreatureFactionNumber() const;
+
+    /**
+    * @brief Sets the faction number used to mark creature factions.
+    */
+    void setCreatureFactionNumber(int creatureFactionNumber);
 
     /**
     * @brief Gets configured flying ship tokens as CSV.
@@ -301,10 +326,14 @@ private:
     bool onlyLeaderCanTeach_ { false };
     bool leaderMages_ { true };
     int taxPerMan_ { 50 };
+    int maintenancePerMan_ { 10 };
+    int maintenancePerLeader_ { 50 };
+    int creatureFactionNumber_ { 2 };
   std::wstring flyingShipsCsv_;
   std::wstring fullMonthOrdersCsv_;
   std::wstring magicSkillTriggersCsv_;
   std::wstring localEnginePath_;
+  std::map<std::wstring, int> regionMovementCosts_;
 
   static std::wstring getDefaultSaveFilePath();
   static std::wstring getDefaultDataFilePath();

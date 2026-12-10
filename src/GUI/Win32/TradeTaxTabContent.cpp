@@ -23,6 +23,7 @@
 #include "GUI/Common/UiProfilePolicy.hpp"
 
 #include "Data/AppData.hpp"
+#include "AppConfig.hpp"
 #include "Function/MapUtils.hpp"
 #include "GUI/Win32/UiSizeProfile.hpp"
 #include "GUI/Win32/WinSizingUtils.hpp"
@@ -42,6 +43,7 @@ constexpr int kTaxButtonId = 12101;
 constexpr int kResourcesButtonId = 12102;
 constexpr int kListId = 12103;
 constexpr int kReportUnitsListId = 12104;
+constexpr int kMaintenanceButtonId = 12105;
 constexpr UINT_PTR kPanelSubclassId = 1;
 constexpr int kToolbarHeight = 34;
 constexpr int kGap = 6;
@@ -50,11 +52,11 @@ constexpr int kGap = 6;
 constexpr COLORREF kSelectedButtonBackgroundColor = RGB(0, 96, 32);
 // Selected radio button text.
 constexpr COLORREF kSelectedButtonTextColor = RGB(255, 255, 255);
-// Tax/resource row is fully handled or exhausted.
+// Satisfied tax/resource row, or maintenance with surplus silver.
 constexpr COLORREF kSatisfiedRowColor = RGB(204, 255, 204);
 // Tax row has less than one full potential taxer remaining.
 constexpr COLORREF kPartialTaxRowColor = RGB(255, 245, 180);
-// Tax/resource row still needs attention.
+// Row still needs attention.
 constexpr COLORREF kAttentionRowColor = RGB(255, 210, 210);
 
 UiSizeProfile::Metrics resolveUiMetrics(HWND referenceWindow)
@@ -91,9 +93,11 @@ std::wstring coordinatesAtRow(HWND list, int row)
 }
 }
 
-bool TradeTaxTabContent::create(HWND parentWindow, HINSTANCE instance, AppData& appData)
+bool TradeTaxTabContent::create(HWND parentWindow, HINSTANCE instance, AppData& appData,
+                                const AppConfig& appConfig)
 {
   appData_ = &appData;
+  appConfig_ = &appConfig;
   const UiSizeProfile::Metrics metrics = resolveUiMetrics(parentWindow);
 
   panel_ = CreateWindowExW(
@@ -146,6 +150,17 @@ bool TradeTaxTabContent::create(HWND parentWindow, HINSTANCE instance, AppData& 
     instance,
     nullptr);
 
+  maintenanceButton_ = CreateWindowExW(
+    0,
+    L"BUTTON",
+    L"Maintenance",
+    WS_CHILD | BS_OWNERDRAW,
+    0, 0, 150, WinSizingUtils::scalePx(28, metrics),
+    panel_,
+    reinterpret_cast<HMENU>(static_cast<INT_PTR>(kMaintenanceButtonId)),
+    instance,
+    nullptr);
+
   list_ = CreateWindowExW(
     WS_EX_CLIENTEDGE,
     WC_LISTVIEWW,
@@ -170,7 +185,7 @@ bool TradeTaxTabContent::create(HWND parentWindow, HINSTANCE instance, AppData& 
     0, 0, 100, 100, panel_,
     reinterpret_cast<HMENU>(static_cast<INT_PTR>(kReportUnitsListId)), instance, nullptr);
 
-  if (!summaryLabel_ || !taxButton_ || !resourcesButton_ || !list_ ||
+  if (!summaryLabel_ || !taxButton_ || !resourcesButton_ || !maintenanceButton_ || !list_ ||
       !reportSummary_ || !reportUnitsLabel_ || !reportUnitsList_)
   {
     return false;
@@ -217,6 +232,7 @@ void TradeTaxTabContent::layout()
   const int buttonHeight = WinSizingUtils::scalePx(28, metrics);
   const int taxWidth = WinSizingUtils::scalePx(86, metrics);
   const int resourcesWidth = WinSizingUtils::scalePx(120, metrics);
+  const int maintenanceWidth = WinSizingUtils::scalePx(145, metrics);
   const int toolbarHeight = WinSizingUtils::scalePx(kToolbarHeight, metrics);
   const int summaryHeight = WinSizingUtils::scalePx(22, metrics);
   const int width = (std::max)(0, static_cast<int>(panelRect.right) - 2 * margin);
@@ -231,6 +247,8 @@ void TradeTaxTabContent::layout()
                SWP_NOACTIVATE);
   SetWindowPos(taxButton_, HWND_TOP, margin, margin + summaryHeight + gap, taxWidth, buttonHeight, SWP_NOACTIVATE);
   SetWindowPos(resourcesButton_, HWND_TOP, margin + taxWidth + gap, margin + summaryHeight + gap, resourcesWidth, buttonHeight, SWP_NOACTIVATE);
+  SetWindowPos(maintenanceButton_, HWND_TOP, margin + taxWidth + resourcesWidth + 2 * gap,
+               margin + summaryHeight + gap, maintenanceWidth, buttonHeight, SWP_NOACTIVATE);
   SetWindowPos(list_, HWND_TOP,
                margin,
                margin + summaryHeight + gap + toolbarHeight,
@@ -272,6 +290,10 @@ void TradeTaxTabContent::setVisible(bool visible)
   {
     ShowWindow(resourcesButton_, showCommand);
   }
+  if (maintenanceButton_)
+  {
+    ShowWindow(maintenanceButton_, showCommand);
+  }
   if (list_)
   {
     ShowWindow(list_, showCommand);
@@ -304,6 +326,12 @@ bool TradeTaxTabContent::handleCommand(int commandId, int notificationCode)
   if (commandId == kResourcesButtonId)
   {
     setMode(Mode::Resources);
+    return true;
+  }
+
+  if (commandId == kMaintenanceButtonId)
+  {
+    setMode(Mode::Maintenance);
     return true;
   }
 
@@ -391,7 +419,8 @@ bool TradeTaxTabContent::handleNotify(const NMHDR* hdr)
 
 bool TradeTaxTabContent::handleDrawItem(const DRAWITEMSTRUCT* drawItem)
 {
-  if (!drawItem || (drawItem->CtlID != kTaxButtonId && drawItem->CtlID != kResourcesButtonId))
+  if (!drawItem || (drawItem->CtlID != kTaxButtonId && drawItem->CtlID != kResourcesButtonId &&
+                    drawItem->CtlID != kMaintenanceButtonId))
   {
     return false;
   }
@@ -425,12 +454,22 @@ void TradeTaxTabContent::updateButtonStates()
   {
     InvalidateRect(resourcesButton_, nullptr, TRUE);
   }
+  if (maintenanceButton_)
+  {
+    InvalidateRect(maintenanceButton_, nullptr, TRUE);
+  }
 }
 
 void TradeTaxTabContent::updateSummaryLabel()
 {
   if (!summaryLabel_ || !appData_)
   {
+    return;
+  }
+
+  if (mode_ == Mode::Maintenance)
+  {
+    SetWindowTextW(summaryLabel_, L"Maintenance: pooled silver after movement (unknown costs: 1)");
     return;
   }
 
@@ -465,19 +504,24 @@ void TradeTaxTabContent::updateListColumns()
     int width;
   };
 
-  const std::array<Column, 4> columns = mode_ == Mode::Tax
-    ? std::array<Column, 4>{ {
+  const std::vector<Column> columns = mode_ == Mode::Tax
+    ? std::vector<Column>{
         { L"coordinates", WinSizingUtils::scalePx(130, metrics) },
         { L"max tax", WinSizingUtils::scalePx(110, metrics) },
         { L"untaxed", WinSizingUtils::scalePx(110, metrics) },
         { L"potential taxers", WinSizingUtils::scalePx(150, metrics) }
-      } }
-    : std::array<Column, 4>{ {
+      }
+    : mode_ == Mode::Resources ? std::vector<Column>{
         { L"coordinates", WinSizingUtils::scalePx(130, metrics) },
         { L"resource", WinSizingUtils::scalePx(110, metrics) },
         { L"max amount", WinSizingUtils::scalePx(130, metrics) },
         { L"after com", WinSizingUtils::scalePx(130, metrics) }
-      } };
+      }
+    : std::vector<Column>{
+        { L"coordinates", WinSizingUtils::scalePx(130, metrics) },
+        { L"maintenance needed", WinSizingUtils::scalePx(170, metrics) },
+        { L"available silver", WinSizingUtils::scalePx(150, metrics) }
+      };
 
   for (int index = 0; index < static_cast<int>(columns.size()); ++index)
   {
@@ -514,9 +558,13 @@ void TradeTaxTabContent::updateListRows(bool preserveSelection)
   {
     populateTaxRows();
   }
-  else
+  else if (mode_ == Mode::Resources)
   {
     populateResourceRows();
+  }
+  else
+  {
+    populateMaintenanceRows();
   }
   if (!selectedCoordinates.empty())
   {
@@ -622,6 +670,28 @@ void TradeTaxTabContent::populateResourceRows()
   }
 }
 
+void TradeTaxTabContent::populateMaintenanceRows()
+{
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(
+    *appData_, appConfig_->getMaintenancePerMan(), appConfig_->getMaintenancePerLeader());
+  for (std::size_t index = 0; index < rows.size(); ++index)
+  {
+    const auto& row = rows[index];
+    const int itemIndex = static_cast<int>(index);
+    LVITEMW item {};
+    item.mask = LVIF_TEXT;
+    item.iItem = itemIndex;
+    item.pszText = const_cast<LPWSTR>(row.coordinates.c_str());
+    ListView_InsertItem(list_, &item);
+
+    const auto required = std::to_wstring(row.requiredSilver);
+    const auto available = std::to_wstring(row.availableSilver);
+    ListView_SetItemText(list_, itemIndex, 1, const_cast<LPWSTR>(required.c_str()));
+    ListView_SetItemText(list_, itemIndex, 2, const_cast<LPWSTR>(available.c_str()));
+    rowSeverities_.push_back(row.severity);
+  }
+}
+
 void TradeTaxTabContent::setMode(Mode mode)
 {
   if (mode_ == mode)
@@ -631,6 +701,7 @@ void TradeTaxTabContent::setMode(Mode mode)
 
   mode_ = mode;
   updateButtonStates();
+  updateSummaryLabel();
   updateListColumns();
   updateListRows(false);
   layout();
@@ -640,7 +711,8 @@ void TradeTaxTabContent::setMode(Mode mode)
 bool TradeTaxTabContent::drawModeButton(const DRAWITEMSTRUCT& drawItem) const
 {
   const bool selected = (drawItem.CtlID == kTaxButtonId && mode_ == Mode::Tax)
-    || (drawItem.CtlID == kResourcesButtonId && mode_ == Mode::Resources);
+    || (drawItem.CtlID == kResourcesButtonId && mode_ == Mode::Resources)
+    || (drawItem.CtlID == kMaintenanceButtonId && mode_ == Mode::Maintenance);
 
   const COLORREF backgroundColor = selected ? kSelectedButtonBackgroundColor : GetSysColor(COLOR_BTNFACE);
   const COLORREF textColor = selected ? kSelectedButtonTextColor : GetSysColor(COLOR_BTNTEXT);

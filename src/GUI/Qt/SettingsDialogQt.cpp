@@ -26,6 +26,7 @@
 #include "Data/AppData.hpp"
 #include "Data/Commands.hpp"
 #include "Function/StringUtils.hpp"
+#include "Function/OrderWarningService.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -33,12 +34,16 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QTableWidget>
 #include <QVBoxLayout>
 
 #include <array>
@@ -55,11 +60,22 @@ SettingsDialogQt::SettingsDialogQt(AppData&   appData,
     , appConfig_(&appConfig)
 {
     setWindowTitle("Settings");
-    setMinimumSize(700, 520);
+    setMinimumSize(480, 320);
+    setSizeGripEnabled(true);
+    if (const QScreen* currentScreen = screen())
+    {
+        const QRect available = currentScreen->availableGeometry().adjusted(24, 24, -24, -24);
+        resize(qMin(1000, available.width()), qMin(760, available.height()));
+    }
 
     auto* mainLayout = new QVBoxLayout(this);
     mainLayout->setSpacing(12);
     mainLayout->setContentsMargins(12, 12, 12, 12);
+    auto* settingsContent = new QWidget(this);
+    auto* contentLayout = new QVBoxLayout(settingsContent);
+    contentLayout->setContentsMargins(0, 0, 0, 0);
+    contentLayout->setSpacing(12);
+    contentLayout->setSizeConstraint(QLayout::SetMinimumSize);
 
     // -----------------------------------------------------------------------
     // Form section — single-value settings
@@ -74,6 +90,19 @@ SettingsDialogQt::SettingsDialogQt(AppData&   appData,
     shipThresholdEdit_ = new QLineEdit(this);
     shipThresholdEdit_->setFixedWidth(100);
     formLayout->addRow("Ship ID threshold:", shipThresholdEdit_);
+
+    // Creature faction marker
+    creatureFactionNumberEdit_ = new QLineEdit(this);
+    creatureFactionNumberEdit_->setFixedWidth(100);
+    formLayout->addRow("Creature faction:", creatureFactionNumberEdit_);
+
+    maintenancePerManEdit_ = new QLineEdit(this);
+    maintenancePerManEdit_->setFixedWidth(100);
+    formLayout->addRow("Man maintenance (silver/month):", maintenancePerManEdit_);
+
+    maintenancePerLeaderEdit_ = new QLineEdit(this);
+    maintenancePerLeaderEdit_->setFixedWidth(100);
+    formLayout->addRow("LEAD maintenance (silver/month):", maintenancePerLeaderEdit_);
 
     // Data file path
     dataFilePathEdit_ = new QLineEdit(this);
@@ -145,7 +174,7 @@ SettingsDialogQt::SettingsDialogQt(AppData&   appData,
         formLayout->addRow("", checkboxRow);
     }
 
-    mainLayout->addLayout(formLayout);
+    contentLayout->addLayout(formLayout);
 
     // -----------------------------------------------------------------------
     // List sections — full-month orders and magic triggers side by side
@@ -209,7 +238,35 @@ SettingsDialogQt::SettingsDialogQt(AppData&   appData,
 
     listsRow->addWidget(fullMonthGroup);
     listsRow->addWidget(magicTriggersGroup);
-    mainLayout->addLayout(listsRow);
+    auto* movementGroup = new QGroupBox("Region movement costs", this);
+    auto* movementLayout = new QVBoxLayout(movementGroup);
+    auto* movementHelp = new QLabel("Cost to enter; -1 means unknown.", movementGroup);
+    movementHelp->setWordWrap(true);
+    movementLayout->addWidget(movementHelp);
+    movementCostsTable_ = new QTableWidget(
+        static_cast<int>(appConfig_->getRegionMovementCosts().size()), 2, movementGroup);
+    movementCostsTable_->setHorizontalHeaderLabels({ "Region type", "Cost" });
+    movementCostsTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    movementCostsTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    movementCostsTable_->verticalHeader()->hide();
+    movementCostsTable_->setMinimumHeight(160);
+    int terrainRow = 0;
+    for (const auto& [terrain, cost] : appConfig_->getRegionMovementCosts())
+    {
+        auto* terrainItem = new QTableWidgetItem(QString::fromStdWString(terrain));
+        terrainItem->setFlags(terrainItem->flags() & ~Qt::ItemIsEditable);
+        movementCostsTable_->setItem(terrainRow, 0, terrainItem);
+        movementCostsTable_->setItem(terrainRow, 1, new QTableWidgetItem(QString::number(cost)));
+        ++terrainRow;
+    }
+    movementLayout->addWidget(movementCostsTable_);
+    listsRow->addWidget(movementGroup);
+    contentLayout->addLayout(listsRow);
+    auto* scrollArea = new QScrollArea(this);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setWidget(settingsContent);
+    mainLayout->addWidget(scrollArea, 1);
 
     // -----------------------------------------------------------------------
     // Button box — Apply / OK / Cancel
@@ -230,6 +287,12 @@ SettingsDialogQt::SettingsDialogQt(AppData&   appData,
     // -----------------------------------------------------------------------
     shipThresholdEdit_->setText(
         QString::number(appData_->getShipStructureIdThreshold()));
+    creatureFactionNumberEdit_->setText(
+        QString::number(appConfig_->getCreatureFactionNumber()));
+    maintenancePerManEdit_->setText(
+        QString::number(appConfig_->getMaintenancePerMan()));
+    maintenancePerLeaderEdit_->setText(
+        QString::number(appConfig_->getMaintenancePerLeader()));
 
     dataFilePathEdit_->setText(
         QString::fromStdWString(appConfig_->getDataFilePath()));
@@ -361,6 +424,33 @@ bool SettingsDialogQt::applySettings()
         return false;
     }
 
+    const int creatureFactionNumber = creatureFactionNumberEdit_->text().trimmed().toInt(&ok);
+    if (!ok || creatureFactionNumber <= 0)
+    {
+        QMessageBox::warning(this, "Invalid Value",
+            "Creature faction must be a positive integer.");
+        creatureFactionNumberEdit_->setFocus();
+        return false;
+    }
+
+    const int maintenancePerMan = maintenancePerManEdit_->text().trimmed().toInt(&ok);
+    if (!ok || maintenancePerMan <= 0)
+    {
+        QMessageBox::warning(this, "Invalid Value",
+            "Man maintenance must be a positive integer (silver per month).");
+        maintenancePerManEdit_->setFocus();
+        return false;
+    }
+
+    const int maintenancePerLeader = maintenancePerLeaderEdit_->text().trimmed().toInt(&ok);
+    if (!ok || maintenancePerLeader <= 0)
+    {
+        QMessageBox::warning(this, "Invalid Value",
+            "LEAD maintenance must be a positive integer (silver per month).");
+        maintenancePerLeaderEdit_->setFocus();
+        return false;
+    }
+
     std::array<int, 3> mainFactionColor { 0, 0, 0 };
         if (mainFactionUnitColorEdit_ && !StringUtils::tryParseRgbColor(
             mainFactionUnitColorEdit_->text().toStdWString(), mainFactionColor))
@@ -394,6 +484,21 @@ bool SettingsDialogQt::applySettings()
         return false;
     }
 
+    std::map<std::wstring, int> movementCosts;
+    for (int row = 0; row < movementCostsTable_->rowCount(); ++row)
+    {
+        const int cost = movementCostsTable_->item(row, 1)->text().trimmed().toInt(&ok);
+        if (!ok || (cost != -1 && cost <= 0))
+        {
+            QMessageBox::warning(this, "Invalid Value",
+                "Region movement costs must be positive integers or -1 (unknown).");
+            movementCostsTable_->setCurrentCell(row, 1);
+            movementCostsTable_->setFocus();
+            return false;
+        }
+        movementCosts.emplace(movementCostsTable_->item(row, 0)->text().toStdWString(), cost);
+    }
+
     // Apply to AppData
     appData_->setShipStructureIdThreshold(threshold);
     appData_->setMagicSkillTriggersCsv(buildCsvFromList(magicTriggersList_));
@@ -406,6 +511,13 @@ bool SettingsDialogQt::applySettings()
     appConfig_->setLeaderMages(leaderMagesCheck_->isChecked());
     appConfig_->setFullMonthOrdersCsv(buildCsvFromList(fullMonthOrdersList_));
     appConfig_->setMagicSkillTriggersCsv(buildCsvFromList(magicTriggersList_));
+    appConfig_->setCreatureFactionNumber(creatureFactionNumber);
+    appConfig_->setMaintenancePerMan(maintenancePerMan);
+    appConfig_->setMaintenancePerLeader(maintenancePerLeader);
+    for (const auto& [terrain, cost] : movementCosts)
+    {
+        appConfig_->setRegionMovementCost(terrain, cost);
+    }
     appConfig_->setDataFilePath(dataFilePathEdit_->text().toStdWString());
     appConfig_->setReportImportFolder(reportFolderPathEdit_->text().toStdWString());
     if (uiSizeModeCombo_)
@@ -419,7 +531,12 @@ bool SettingsDialogQt::applySettings()
     appConfig_->setMainFactionUnitTextColor(mainFactionColor);
     appConfig_->setOtherFactionUnitTextColor(otherFactionColor);
     appConfig_->setAlternateUnitRowBackgroundColor(alternateUnitRowBackgroundColor);
-    appConfig_->save();
+    if (!appConfig_->save())
+    {
+        QMessageBox::warning(this, "Settings", "Failed to save settings.");
+        return false;
+    }
+    OrderWarningService::runForMainFaction(*appData_);
 
     return true;
 }

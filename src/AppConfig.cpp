@@ -36,6 +36,7 @@
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <regex>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -97,6 +98,12 @@ namespace
 AppConfig::AppConfig()
 {
   configFilePath_ = (std::filesystem::path(getExecutableDirectory()) / kConfigFileName).wstring();
+  applyDefaults();
+}
+
+AppConfig::AppConfig(const std::wstring& configFilePath)
+{
+  configFilePath_ = configFilePath;
   applyDefaults();
 }
 
@@ -266,6 +273,47 @@ bool AppConfig::load()
     DebugLog(L"AppConfig::load() - taxPerMan: " + std::to_wstring(taxPerMan_));
   }
 
+  bool hasMaintenancePerMan = false;
+  std::wstring configuredMaintenancePerMan;
+  if (JsonUtils::extractJsonFieldValue(content, L"maintenancePerMan", configuredMaintenancePerMan))
+  {
+    int parsedMaintenancePerMan = 0;
+    if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(configuredMaintenancePerMan), parsedMaintenancePerMan))
+    {
+      throw std::invalid_argument("Config entry 'maintenancePerMan' must be a positive integer.");
+    }
+    setMaintenancePerMan(parsedMaintenancePerMan);
+    hasMaintenancePerMan = true;
+    DebugLog(L"AppConfig::load() - maintenancePerMan: " + std::to_wstring(maintenancePerMan_));
+  }
+
+  bool hasMaintenancePerLeader = false;
+  std::wstring configuredMaintenancePerLeader;
+  if (JsonUtils::extractJsonFieldValue(content, L"maintenancePerLeader", configuredMaintenancePerLeader))
+  {
+    int parsedMaintenancePerLeader = 0;
+    if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(configuredMaintenancePerLeader), parsedMaintenancePerLeader))
+    {
+      throw std::invalid_argument("Config entry 'maintenancePerLeader' must be a positive integer.");
+    }
+    setMaintenancePerLeader(parsedMaintenancePerLeader);
+    hasMaintenancePerLeader = true;
+    DebugLog(L"AppConfig::load() - maintenancePerLeader: " + std::to_wstring(maintenancePerLeader_));
+  }
+
+  bool hasCreatureFactionNumber = false;
+  std::wstring configuredCreatureFactionNumber;
+  if (JsonUtils::extractJsonFieldValue(content, L"creatureFactionNumber", configuredCreatureFactionNumber))
+  {
+    int parsedCreatureFactionNumber = 0;
+    if (JsonUtils::parseJsonInteger(configuredCreatureFactionNumber, parsedCreatureFactionNumber) && parsedCreatureFactionNumber > 0)
+    {
+      creatureFactionNumber_ = parsedCreatureFactionNumber;
+      hasCreatureFactionNumber = true;
+      DebugLog(L"AppConfig::load() - creatureFactionNumber: " + std::to_wstring(creatureFactionNumber_));
+    }
+  }
+
   bool hasFlyingShipsCsv = false;
   std::wstring configuredFlyingShipsCsv;
   if (JsonUtils::extractJsonStringField(content, L"flyingShipsCsv", configuredFlyingShipsCsv))
@@ -291,6 +339,46 @@ bool AppConfig::load()
     magicSkillTriggersCsv_ = configuredMagicSkillTriggersCsv;
     hasMagicSkillTriggersCsv = true;
     DebugLog(L"AppConfig::load() - magicSkillTriggersCsv: " + magicSkillTriggersCsv_);
+  }
+
+  std::wstring movementCostsJson;
+  const bool hasMovementCosts = JsonUtils::extractJsonFieldValue(content, L"regionMovementCosts", movementCostsJson);
+  if (hasMovementCosts)
+  {
+    std::wstring entries;
+    if (!JsonUtils::extractJsonObjectField(content, L"regionMovementCosts", entries))
+    {
+      throw std::invalid_argument("Config entry 'regionMovementCosts' must be an object.");
+    }
+    static const std::wregex entryPattern(LR"json(\s*"((?:[^"\\]|\\.)*)"\s*:\s*(-?\d+)\s*)json");
+    auto remaining = StringUtils::trimWhitespace(entries);
+    while (!remaining.empty())
+    {
+      std::wsmatch match;
+      std::wstring terrain;
+      int cost = 0;
+      if (!std::regex_search(remaining, match, entryPattern, std::regex_constants::match_continuous)
+          || !JsonUtils::unescapeJsonString(match[1].str(), terrain)
+          || !OrderParsingUtils::tryParseIntStrict(match[2].str(), cost))
+      {
+        throw std::invalid_argument("Invalid region movement cost entry.");
+      }
+      setRegionMovementCost(terrain, cost);
+      remaining = match.suffix().str();
+      if (remaining.empty())
+      {
+        break;
+      }
+      if (remaining.front() != L',')
+      {
+        throw std::invalid_argument("Invalid region movement cost separator.");
+      }
+      remaining = StringUtils::trimWhitespace(remaining.substr(1));
+      if (remaining.empty())
+      {
+        throw std::invalid_argument("Invalid trailing comma in region movement costs.");
+      }
+    }
   }
 
   bool hasColoursBlock = false;
@@ -428,10 +516,14 @@ bool AppConfig::load()
     DebugLog(L"AppConfig::load() - colours block NOT found in config");
   }
 
-  if (!hasColoursBlock || !hasRegionsBlock || !hasPeasantsBlock || !hasRoadEntry || !hasStructureMarkerEntry || !hasGuardedRegionBorderEntry || !hasMainFactionUnitTextEntry || !hasOtherFactionUnitTextEntry || !hasAlternateUnitRowBackgroundEntry || !hasMainWindowWidth || !hasMainWindowHeight || !hasMapHexWidth || !hasUiSizeMode || !hasExportOrdersFolder || !hasDataFilePath || !hasOnlyLeaderCanTeach || !hasLeaderMages || !hasTaxPerMan || !hasFlyingShipsCsv || !hasFullMonthOrdersCsv || !hasMagicSkillTriggersCsv)
+  if (!hasMovementCosts || !hasColoursBlock || !hasRegionsBlock || !hasPeasantsBlock || !hasRoadEntry || !hasStructureMarkerEntry || !hasGuardedRegionBorderEntry || !hasMainFactionUnitTextEntry || !hasOtherFactionUnitTextEntry || !hasAlternateUnitRowBackgroundEntry || !hasMainWindowWidth || !hasMainWindowHeight || !hasMapHexWidth || !hasUiSizeMode || !hasExportOrdersFolder || !hasDataFilePath || !hasOnlyLeaderCanTeach || !hasLeaderMages || !hasTaxPerMan || !hasMaintenancePerMan || !hasMaintenancePerLeader || !hasCreatureFactionNumber || !hasFlyingShipsCsv || !hasFullMonthOrdersCsv || !hasMagicSkillTriggersCsv)
   {
     DebugLog(L"AppConfig::load() - missing fields detected, re-saving config with defaults");
-    save();
+    if (!save())
+    {
+      DebugLog(L"AppConfig::load() - failed to save migrated settings");
+      return false;
+    }
   }
 
   DebugLog(L"AppConfig::load() - completed successfully");
@@ -461,6 +553,17 @@ bool AppConfig::save() const
   file << L"  \"onlyLeaderCanTeach\": " << (onlyLeaderCanTeach_ ? L"true" : L"false") << L",\n";
   file << L"  \"leaderMages\": " << (leaderMages_ ? L"true" : L"false") << L",\n";
   file << L"  \"taxPerMan\": " << taxPerMan_ << L",\n";
+  file << L"  \"maintenancePerMan\": " << maintenancePerMan_ << L",\n";
+  file << L"  \"maintenancePerLeader\": " << maintenancePerLeader_ << L",\n";
+  file << L"  \"regionMovementCosts\": {\n";
+  std::size_t movementCostIndex = 0;
+  for (const auto& [terrain, cost] : regionMovementCosts_)
+  {
+    file << L"    \"" << JsonUtils::escapeJsonString(terrain) << L"\": " << cost;
+    file << (++movementCostIndex < regionMovementCosts_.size() ? L",\n" : L"\n");
+  }
+  file << L"  },\n";
+  file << L"  \"creatureFactionNumber\": " << creatureFactionNumber_ << L",\n";
   file << L"  \"flyingShipsCsv\": \"" << JsonUtils::escapeJsonString(flyingShipsCsv_) << L"\",\n";
   file << L"  \"fullMonthOrdersCsv\": \"" << JsonUtils::escapeJsonString(fullMonthOrdersCsv_) << L"\",\n";
   file << L"  \"magicSkillTriggersCsv\": \"" << JsonUtils::escapeJsonString(magicSkillTriggersCsv_) << L"\",\n";
@@ -524,7 +627,8 @@ bool AppConfig::save() const
       file << L"  }\n";
   file << L"}\n";
 
-  return true;
+  file.close();
+  return !file.fail();
 }
 
 const std::wstring& AppConfig::getSaveFilePath() const
@@ -682,6 +786,80 @@ void AppConfig::setTaxPerMan(int taxPerMan)
     throw std::invalid_argument("Config entry 'taxPerMan' must be a positive integer.");
   }
   taxPerMan_ = taxPerMan;
+}
+
+const std::map<std::wstring, int>& AppConfig::getRegionMovementCosts() const
+{
+  return regionMovementCosts_;
+}
+
+int AppConfig::getRegionMovementCost(const std::wstring& regionType) const
+{
+  const auto terrain = StringUtils::toLower(StringUtils::trimWhitespace(regionType));
+  const auto found = regionMovementCosts_.find(terrain);
+  return found == regionMovementCosts_.end() ? -1 : found->second;
+}
+
+void AppConfig::setRegionMovementCost(const std::wstring& regionType, int cost)
+{
+  const auto terrain = StringUtils::toLower(StringUtils::trimWhitespace(regionType));
+  if (terrain.empty() || (cost != -1 && cost <= 0))
+  {
+    throw std::invalid_argument("Region movement costs require a terrain name and a positive integer or -1 (unknown).");
+  }
+  regionMovementCosts_[terrain] = cost;
+}
+
+bool AppConfig::registerRegionType(const std::wstring& regionType)
+{
+  const auto terrain = StringUtils::toLower(StringUtils::trimWhitespace(regionType));
+  if (terrain.empty())
+  {
+    throw std::invalid_argument("Region type must not be empty.");
+  }
+  return regionMovementCosts_.emplace(terrain, -1).second;
+}
+
+int AppConfig::getMaintenancePerMan() const
+{
+  return maintenancePerMan_;
+}
+
+void AppConfig::setMaintenancePerMan(int maintenancePerMan)
+{
+  if (maintenancePerMan <= 0)
+  {
+    throw std::invalid_argument("Config entry 'maintenancePerMan' must be a positive integer.");
+  }
+  maintenancePerMan_ = maintenancePerMan;
+}
+
+int AppConfig::getMaintenancePerLeader() const
+{
+  return maintenancePerLeader_;
+}
+
+void AppConfig::setMaintenancePerLeader(int maintenancePerLeader)
+{
+  if (maintenancePerLeader <= 0)
+  {
+    throw std::invalid_argument("Config entry 'maintenancePerLeader' must be a positive integer.");
+  }
+  maintenancePerLeader_ = maintenancePerLeader;
+}
+
+int AppConfig::getCreatureFactionNumber() const
+{
+  return creatureFactionNumber_;
+}
+
+void AppConfig::setCreatureFactionNumber(int creatureFactionNumber)
+{
+  if (creatureFactionNumber <= 0)
+  {
+    throw std::invalid_argument("Config entry 'creatureFactionNumber' must be a positive integer.");
+  }
+  creatureFactionNumber_ = creatureFactionNumber;
 }
 
 void AppConfig::setOnlyLeaderCanTeach(bool onlyLeaderCanTeach)
@@ -936,6 +1114,14 @@ void AppConfig::applyDefaults()
   onlyLeaderCanTeach_ = false;
   leaderMages_ = true;
   taxPerMan_ = 50;
+  maintenancePerMan_ = 10;
+  maintenancePerLeader_ = 50;
+  regionMovementCosts_ = {
+    { L"ocean", 1 }, { L"plain", 1 }, { L"lake", 1 }, { L"desert", 1 },
+    { L"forest", 2 }, { L"mountain", 2 }, { L"swamp", 2 }, { L"jungle", 2 },
+    { L"tundra", 2 }, { L"cavern", 2 }, { L"underforest", 2 }, { L"tunnels", 2 }
+  };
+  creatureFactionNumber_ = 2;
   flyingShipsCsv_.clear();
   fullMonthOrdersCsv_ = L"ADVANCE, BUILD, ENTERTAIN, MOVE, PILLAGE, PRODUCE, SAIL, STUDY, TAX, TEACH, WORK";
   magicSkillTriggersCsv_ = L"a mage with this skill, a mage with, forms of magic, allows a mage";

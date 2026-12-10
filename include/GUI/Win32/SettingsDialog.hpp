@@ -27,6 +27,9 @@
 
 #include <windows.h>
 #include "GUI/Win32/ControlIds.hpp"
+#include "GUI/Win32/UiSizeProfile.hpp"
+
+#include <vector>
 
 class AppData;
 class AppConfig;
@@ -64,6 +67,10 @@ private:
   static constexpr int IDC_CANCEL = GUI::ControlIds::kSettingsCancel;
   static constexpr int IDC_SAVE = GUI::ControlIds::kSettingsSave;
   static constexpr int IDC_SHIP_THRESHOLD_EDIT = GUI::ControlIds::kSettingsShipThresholdEdit;
+  static constexpr int IDC_CREATURE_FACTION_NUMBER_EDIT = GUI::ControlIds::kSettingsCreatureFactionNumberEdit;
+  static constexpr int IDC_MAINTENANCE_PER_MAN_EDIT = GUI::ControlIds::kSettingsMaintenancePerManEdit;
+  static constexpr int IDC_MAINTENANCE_PER_LEADER_EDIT = GUI::ControlIds::kSettingsMaintenancePerLeaderEdit;
+  static constexpr int IDC_MOVEMENT_COSTS_TABLE = GUI::ControlIds::kSettingsMovementCostsTable;
   //static constexpr int IDC_FLYING_SHIPS_LIST = GUI::ControlIds::kSettingsFlyingShipsList;
   static constexpr int IDC_FULL_MONTH_ORDERS_LIST = GUI::ControlIds::kSettingsFullMonthOrdersList;
   static constexpr int IDC_ONLY_LEADER_CAN_TEACH_CHECK = GUI::ControlIds::kSettingsOnlyLeaderCanTeachCheck;
@@ -94,11 +101,34 @@ private:
   bool applySettingsFromControls(HWND hwnd, bool closeOnSuccess);
   void addListItem(HWND listHandle, HWND inputHandle, const wchar_t* listNameForWarning);
   void removeSelectedListItem(HWND listHandle);
+  void initializeLayout();
+  void layoutControls();
+  void scrollControls(int scrollBar, int request);
+
+  struct ControlPlacement
+  {
+    HWND control;
+    RECT bounds;
+  };
+  std::vector<ControlPlacement> controlPlacements_;
+  UiSizeProfile::Metrics metrics_;
+  HFONT controlFont_ { nullptr };
+  int contentWidth_ { 0 };
+  int contentHeight_ { 0 };
+  int scrollX_ { 0 };
+  int scrollY_ { 0 };
+  int wheelDelta_ { 0 };
+  bool layingOut_ { false };
 
   AppData* appData_ { nullptr };
   AppConfig* appConfig_ { nullptr };
   HWND hwnd_ { nullptr };
   HWND shipThresholdEdit_ { nullptr };
+  HWND creatureFactionNumberEdit_ { nullptr };
+  HWND creatureFactionNumberLabel_ { nullptr };
+  HWND maintenancePerManEdit_ { nullptr };
+  HWND maintenancePerLeaderEdit_ { nullptr };
+  HWND movementCostsTable_ { nullptr };
   HWND dataFilePathEdit_ { nullptr };
   HWND reportFolderPathEdit_ { nullptr };
   HWND uiSizeModeCombo_ { nullptr };

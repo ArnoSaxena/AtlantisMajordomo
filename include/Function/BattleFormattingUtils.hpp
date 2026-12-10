@@ -26,9 +26,21 @@
 #include <vector>
 
 class Battle;
+class BattleRepository;
+class ReportRepository;
 
 namespace BattleFormattingUtils
 {
+struct UnitBattleIndicators
+{
+  std::wstring participation;
+  std::wstring damage;
+};
+
+// Empty cells when there is no valid report period or no matching battle.
+UnitBattleIndicators getUnitBattleIndicatorsForLatestReport(
+  const ReportRepository& reports, const BattleRepository& battles, int unitNumber);
+
 std::wstring formatPeriod(int month, int year);
 std::wstring formatBattleCoordinates(const Battle& battle);
 std::wstring formatBattleListEntry(const Battle& battle);

@@ -293,11 +293,6 @@ int maxTrainingDaysForLevelLimitForWarning(int level)
   return maxDaysAtLimit;
 }
 
-int resolveStudyCostPerManMonth(const Skill& skill)
-{
-  return skill.getStudyCost();
-}
-
 bool checkStudyPrerequisitesForWarning(const Unit& unit,
                                       const Skill& studiedSkill,
                                       std::vector<SkillPrerequisite>& failedPrerequisites)
@@ -973,25 +968,161 @@ void checkProduceOverproductionWarnings(AppData& appData, int mainFactionNumber)
   }
 }
 
-const Skill* tryResolveStudySkill(const AppData& appData,
-                                  const std::wstring& skillOperand,
-                                  std::wstring& resolvedSkillToken)
+void checkGiveMenRecipientWarnings(const AppData& appData,
+                                   Unit& issuer,
+                                   const std::map<std::wstring, int>& recipientItems,
+                                   const std::map<std::wstring, int>& recipientSkills,
+                                   const std::wstring& itemToken,
+                                   const std::wstring& recipientName,
+                                   const std::wstring& orderLine)
 {
-  resolvedSkillToken.clear();
-  const Skill* skill = appData.skillRepository().findByIdentifier(
-    StringUtils::toUpper(StringUtils::trimWhitespace(skillOperand)));
-  if (skill)
+  const Item* item = findItemByTokenNormalizedForWarning(appData, itemToken);
+  if (!item || !item->isMan())
   {
-    resolvedSkillToken = skill->getIdentifierToken();
+    return;
   }
-  return skill;
+
+  int totalMen = 0;
+  const int leaders = countManItemsByTokenForWarning(appData, recipientItems, L"LEAD", totalMen);
+  if (leaders == 1 && totalMen == 1)
+  {
+    for (const auto& [token, days] : recipientSkills)
+    {
+      const Skill* skill = appData.skillRepository().findByIdentifier(StringUtils::normalizeToken(token));
+      if (days > 0 && skill && skill->isMagic())
+      {
+        issuer.addWarning(L"GIVE: cannot give men to mage " + recipientName + L": " + orderLine);
+        break;
+      }
+    }
+  }
+  if (leaders > 0 && itemToken != L"LEAD")
+  {
+    issuer.addWarning(L"GIVE: cannot give non-LEAD men to LEAD " + recipientName + L": " + orderLine);
+  }
+}
+
+bool hasItemsWithoutMen(const AppData& appData, const std::map<std::wstring, int>& counts)
+{
+  return appData.itemRepository().calculateManItemCount(counts) <= 0
+    && std::any_of(counts.begin(), counts.end(), [](const auto& entry) { return entry.second > 0; });
+}
+
+using FleetOwnerKey = std::tuple<bool, int, int, int, int>;
+using FleetShipCounts = std::map<std::wstring, long long>;
+
+template<typename UnitLike>
+FleetShipCounts ownedFleetShips(const AppData& appData, const UnitLike& unit, bool isNew)
+{
+  FleetShipCounts counts;
+  if (isNew)
+    return counts;
+  const Structure* fleet = appData.structureRepository().findByIdAndCoordinates(
+    unit.getStructureId(), unit.getXCoordinate(), unit.getYCoordinate(), unit.getZCoordinate());
+  if (!fleet || fleet->getOwnerUnitId() != unit.getUnitNumber())
+    return counts;
+  for (const auto& [token, count] : fleet->getFleetItems())
+    if (count > 0)
+      counts[StringUtils::normalizeToken(token)] += count;
+  if (!fleet->getFleetItems().empty())
+    return counts;
+  const StructInfo* info = appData.structInfoRepository().findByType(fleet->getStructureType());
+  if (!info || !info->isShip())
+    return counts;
+  const Item* item = info->getItemIdentifierToken().empty()
+    ? appData.itemRepository().findByItemName(fleet->getStructureName())
+    : appData.itemRepository().findByIdentifierToken(info->getItemIdentifierToken());
+  if (item)
+    counts[StringUtils::normalizeToken(item->getIdentifierToken())] = 1;
+  return counts;
+}
+
+template<typename UnitLike>
+bool checkGiveShipWarning(const AppData& appData, UnitLike& issuer, bool issuerIsNew,
+                         const Unit* target, const UnitNew* targetNew,
+                         const WarningGiveTakeOrder& order, const std::wstring& token,
+                         const std::wstring& orderLine,
+                         std::map<FleetOwnerKey, FleetShipCounts>& fleets)
+{
+  const auto keyFor = [](const auto& unit, bool isNew)
+  {
+    return FleetOwnerKey { isNew, unit.getUnitNumber(), unit.getXCoordinate(),
+                          unit.getYCoordinate(), unit.getZCoordinate() };
+  };
+  const auto sourceKey = keyFor(issuer, issuerIsNew);
+  auto source = fleets.find(sourceKey);
+  if (source == fleets.end())
+    source = fleets.emplace(sourceKey, ownedFleetShips(appData, issuer, issuerIsNew)).first;
+  const Item* ship = appData.itemRepository().findByIdentifierToken(token);
+  bool isShip = source->second.count(token) > 0 ||
+                (ship && (ship->getShipSpeedHexesPerMonth() > 0 || ship->getShipSailingSkillRequired() > 0));
+  const auto& definitions = appData.structInfoRepository();
+  for (std::size_t index = 0; !isShip && index < definitions.size(); ++index)
+  {
+    const StructInfo& info = definitions.at(index);
+    isShip = info.isShip() && StringUtils::normalizeToken(info.getItemIdentifierToken()) == token;
+  }
+  if (!isShip)
+    return false;
+  if (!target && !targetNew)
+  {
+    if (order.otherUnitIsNew)
+      targetNew = appData.unitNewRepository().findByNumberAndCoordinates(
+        order.otherUnitNumber, issuer.getXCoordinate(), issuer.getYCoordinate(), issuer.getZCoordinate());
+    else
+      target = appData.unitRepository().findByNumber(order.otherUnitNumber);
+    if ((!target && !targetNew) ||
+        (target && (target->getXCoordinate() != issuer.getXCoordinate() ||
+                    target->getYCoordinate() != issuer.getYCoordinate() ||
+                    target->getZCoordinate() != issuer.getZCoordinate())))
+    {
+      issuer.addWarning(L"GIVE: fleet recipient not found in the same region: " + orderLine);
+      return true;
+    }
+  }
+  const auto targetKey = targetNew ? keyFor(*targetNew, true) : keyFor(*target, false);
+  if (targetKey == sourceKey)
+    return true;
+
+  const long long available = source->second.count(token) ? source->second.at(token) : 0;
+  const long long amount = order.mode == WarningGiveMode::Quantity ? order.quantity
+    : order.mode == WarningGiveMode::All ? available
+    : (std::max)(0LL, available - order.exceptQuantity);
+  if (amount > available)
+  {
+    issuer.addWarning(L"GIVE: not enough " + token + L" in owned fleet: " + orderLine);
+    return true;
+  }
+  if (amount <= 0)
+    return true;
+
+  auto destination = fleets.find(targetKey);
+  if (destination == fleets.end())
+    destination = fleets.emplace(targetKey, targetNew ? ownedFleetShips(appData, *targetNew, true)
+                                                     : ownedFleetShips(appData, *target, false)).first;
+  bool hasFlying = ship && ship->getFlyCapacity() > 0;
+  bool hasNonFlying = ship && ship->getFlyCapacity() <= 0;
+  for (const auto& [existingToken, count] : destination->second)
+  {
+    const Item* existing = appData.itemRepository().findByIdentifierToken(existingToken);
+    if (count <= 0 || !existing)
+      continue;
+    hasFlying = hasFlying || existing->getFlyCapacity() > 0;
+    hasNonFlying = hasNonFlying || existing->getFlyCapacity() <= 0;
+  }
+  if (hasFlying && hasNonFlying)
+    issuer.addWarning(L"GIVE: cannot mix flying and non-flying ships in one fleet: " + orderLine);
+  source->second[token] -= amount;
+  destination->second[token] += amount;
+  return true;
 }
 
 void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber)
 {
+  std::map<FleetOwnerKey, FleetShipCounts> fleets;
   std::map<int, Unit*> mainUnits;
   std::map<int, std::map<std::wstring, int>> availableByUnit;
-  std::set<int> unitsWithGiveTakeOrders;
+  std::map<std::tuple<bool, int, int, int, int>, std::map<std::wstring, int>> otherRecipientCounts;
 
   auto& unitRepository = appData.unitRepository();
   for (std::size_t index = 0; index < unitRepository.size(); ++index)
@@ -1038,18 +1169,23 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
     for (const std::wstring& orderLine : filterOrdersIgnoringFormBlocks(unit->getOrders()))
     {
       WarningGiveTakeOrder parsedOrder;
-      if (!tryParseGiveTakeOrder(orderLine, parsedOrder))
+      OrderParsingUtils::GiveTakeParseError parseError;
+      if (!tryParseGiveTakeOrder(orderLine, parsedOrder, &parseError))
       {
+        if (!parsedOrder.isTake && parseError == OrderParsingUtils::GiveTakeParseError::MissingItem)
+        {
+          unit->addWarning(L"GIVE: missing item after quantity or ALL: " + orderLine);
+        }
         continue;
       }
 
-      unitsWithGiveTakeOrders.insert(unitNumber);
-
+      const Unit* targetUnit = nullptr;
+      const UnitNew* targetNewUnit = nullptr;
       if (!parsedOrder.isTake)
       {
         if (parsedOrder.otherUnitIsNew)
         {
-          UnitNew* targetNewUnit = appData.unitNewRepository().findByNumberAndCoordinates(
+          targetNewUnit = appData.unitNewRepository().findByNumberAndCoordinates(
             parsedOrder.otherUnitNumber,
             unit->getXCoordinate(),
             unit->getYCoordinate(),
@@ -1063,7 +1199,7 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
         }
         else
         {
-          const Unit* targetUnit = unitRepository.findByNumber(parsedOrder.otherUnitNumber);
+          targetUnit = unitRepository.findByNumber(parsedOrder.otherUnitNumber);
           if (!targetUnit)
           {
             unit->addWarning(L"GIVE: target unit " + std::to_wstring(parsedOrder.otherUnitNumber)
@@ -1089,6 +1225,10 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
       {
         continue;
       }
+
+      if (!parsedOrder.isTake && checkGiveShipWarning(
+            appData, *unit, false, targetUnit, targetNewUnit, parsedOrder, resolvedToken, orderLine, fleets))
+        continue;
 
       int sourceUnitNumber = unitNumber;
       int destinationUnitNumber = parsedOrder.otherUnitNumber;
@@ -1162,6 +1302,27 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
         continue;
       }
 
+      auto destinationIt = !parsedOrder.isTake && parsedOrder.otherUnitIsNew
+        ? availableByUnit.end() : availableByUnit.find(destinationUnitNumber);
+      std::map<std::wstring, int>* destinationCounts =
+        destinationIt != availableByUnit.end() ? &destinationIt->second : nullptr;
+      if (!parsedOrder.isTake && !destinationCounts)
+      {
+        const auto key = std::make_tuple(parsedOrder.otherUnitIsNew, destinationUnitNumber,
+                                        unit->getXCoordinate(), unit->getYCoordinate(), unit->getZCoordinate());
+        const auto& reportedItems = targetNewUnit ? targetNewUnit->getItems() : targetUnit->getItems();
+        destinationCounts = &otherRecipientCounts.try_emplace(key, reportedItems).first->second;
+      }
+
+      if (!parsedOrder.isTake && (targetNewUnit || destinationUnitNumber != unitNumber))
+      {
+        const auto& recipientSkills = targetNewUnit ? targetNewUnit->getSkills() : targetUnit->getSkills();
+        const std::wstring recipientName = (targetNewUnit ? L"NEW unit " : L"unit ")
+          + std::to_wstring(destinationUnitNumber);
+        checkGiveMenRecipientWarnings(appData, *unit, *destinationCounts, recipientSkills,
+                                      resolvedToken, recipientName, orderLine);
+      }
+
       const int remainingAmount = availableAmount - transferAmount;
       if (remainingAmount > 0)
       {
@@ -1172,46 +1333,48 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
         sourceCounts.erase(resolvedToken);
       }
 
-      auto destinationIt = !parsedOrder.isTake && parsedOrder.otherUnitIsNew
-        ? availableByUnit.end() : availableByUnit.find(destinationUnitNumber);
-      if (destinationIt != availableByUnit.end())
+      if (destinationCounts)
       {
-        destinationIt->second[resolvedToken] += transferAmount;
+        (*destinationCounts)[resolvedToken] += transferAmount;
       }
     }
   }
 
-  for (const auto& [unitNumber, finalCounts] : availableByUnit)
+  for (const auto& entry : mainUnits)
   {
-    if (unitsWithGiveTakeOrders.find(unitNumber) == unitsWithGiveTakeOrders.end())
+    Unit* unit = entry.second;
+    if (hasItemsWithoutMen(appData, Commands::calculateAfterCommandItemCountsForUnit(appData, *unit)))
+    {
+      unit->addWarning(L"unit has items but no men");
+    }
+  }
+
+  auto& newUnitRepository = appData.unitNewRepository();
+  for (std::size_t index = 0; index < newUnitRepository.size(); ++index)
+  {
+    const UnitNew& view = newUnitRepository.at(index);
+    if (view.getFactionNumber() != mainFactionNumber)
     {
       continue;
     }
-
-    const int finalManCount = appData.itemRepository().calculateManItemCount(finalCounts);
-    if (finalManCount > 0)
+    UnitNew* newUnit = newUnitRepository.findByNumberAndCoordinates(
+      view.getUnitNumber(), view.getXCoordinate(), view.getYCoordinate(), view.getZCoordinate());
+    const Unit* origin = unitRepository.findByNumber(view.getOriginUnit());
+    if (newUnit && origin)
     {
-      continue;
-    }
-
-    int totalItemCount = 0;
-    for (const auto& [itemToken, amount] : finalCounts)
-    {
-      (void)itemToken;
-      if (amount > 0)
+      for (const auto& orderLine : extractFormNewUnitBlock(origin->getOrders(), view.getUnitNumber()))
       {
-        totalItemCount += amount;
+        WarningGiveTakeOrder parsed;
+        std::wstring token;
+        if (tryParseGiveTakeOrder(orderLine, parsed) && !parsed.isTake &&
+            tryResolveItemTokenForWarning(appData, parsed.itemOperand, parsed.itemOperandWasQuoted, token))
+          checkGiveShipWarning(appData, *newUnit, true, nullptr, nullptr, parsed, token, orderLine, fleets);
       }
     }
-    if (totalItemCount <= 0)
+    if (newUnit && hasItemsWithoutMen(
+          appData, Commands::calculateAfterCommandItemCountsForUnitNew(appData, *newUnit)))
     {
-      continue;
-    }
-
-    Unit* unit = unitRepository.findByNumber(unitNumber);
-    if (unit)
-    {
-      unit->addWarning(L"GIVE/TAKE leaves unit with no men");
+      newUnit->addWarning(L"unit has items but no men");
     }
   }
 }
@@ -1347,16 +1510,18 @@ void checkStudyWarningsForMainFaction(AppData& appData, int mainFactionNumber)
         continue;
       }
 
-      std::wstring resolvedSkillToken;
-      const Skill* skillObj = tryResolveStudySkill(appData, skillOperand, resolvedSkillToken);
-      if (!skillObj)
+      OrderParsingUtils::StudySkill studySkill;
+      if (!OrderParsingUtils::tryResolveStudySkill(appData, skillOperand, studySkill))
       {
         unit->addWarning(L"STUDY: syntax error: expected an exact skill token, got " + skillOperand);
         continue;
       }
 
+      const std::wstring& resolvedSkillToken = studySkill.token;
+      const Skill* skillObj = studySkill.definition;
+
       std::vector<SkillPrerequisite> failedPrerequisites;
-      if (!checkStudyPrerequisitesForWarning(*unit,
+      if (skillObj && !checkStudyPrerequisitesForWarning(*unit,
                                             *skillObj,
                                             failedPrerequisites))
       {
@@ -1381,7 +1546,7 @@ void checkStudyWarningsForMainFaction(AppData& appData, int mainFactionNumber)
       const int proposedDays = currentDays + 30;
       const int proposedLevel = Skill::trainingDaysToLevel(proposedDays);
 
-      if (skillObj->isMagic())
+      if (skillObj && skillObj->isMagic())
       {
         int totalManCount = 0;
         const int leadManCount = countManItemsByTokenForWarning(appData, estimatedCounts, L"LEAD", totalManCount);
@@ -1411,7 +1576,7 @@ void checkStudyWarningsForMainFaction(AppData& appData, int mainFactionNumber)
         }
       }
 
-      const int studyCost = resolveStudyCostPerManMonth(*skillObj);
+      const int studyCost = studySkill.studyCost;
       if (studyCost <= 0)
       {
         continue;
@@ -1517,15 +1682,15 @@ void checkStudyWarningsForMainFaction(AppData& appData, int mainFactionNumber)
         continue;
       }
 
-      std::wstring resolvedSkillToken;
-      const Skill* skillObj = tryResolveStudySkill(appData, skillOperand, resolvedSkillToken);
-      if (!skillObj)
+      OrderParsingUtils::StudySkill studySkill;
+      if (!OrderParsingUtils::tryResolveStudySkill(appData, skillOperand, studySkill))
       {
         unitNew->addWarning(L"STUDY: syntax error: expected an exact skill token, got " + skillOperand);
         continue;
       }
 
-      const int studyCost = resolveStudyCostPerManMonth(*skillObj);
+      const std::wstring& resolvedSkillToken = studySkill.token;
+      const int studyCost = studySkill.studyCost;
       if (studyCost <= 0)
       {
         continue;
@@ -1683,9 +1848,9 @@ void checkTeachWarningsForMainFaction(AppData& appData, int mainFactionNumber)
         for (const std::wstring& studentOrder : studentOrders)
         {
           std::wstring skillOperand;
-          std::wstring resolvedSkillToken;
+          OrderParsingUtils::StudySkill studySkill;
           if (tryParseStudyOrder(studentOrder, skillOperand) &&
-              tryResolveStudySkill(appData, skillOperand, resolvedSkillToken))
+              OrderParsingUtils::tryResolveStudySkill(appData, skillOperand, studySkill))
           {
             studentIsStudying = true;
             break;
@@ -1718,6 +1883,129 @@ void checkTeachWarningsForMainFaction(AppData& appData, int mainFactionNumber)
       {
         unit->addWarning(L"TEACH: capacity exceeded for unit " + std::to_wstring(unit->getUnitNumber()));
       }
+    }
+  }
+}
+
+template <typename UnitLike>
+void checkUnknownMovementCosts(AppData& appData, UnitLike& unit,
+                               const std::vector<std::wstring>& originOrders,
+                               int newUnitNumber, const std::optional<MapUtils::HorizontalWrap>& wrap)
+{
+  const auto path = MapUtils::calculateUnitMovePath(
+    originOrders, newUnitNumber, unit.getXCoordinate(), unit.getYCoordinate());
+  if (path.coordinates.size() < 2)
+    return;
+  const bool canSwim = !path.isSail && !unit.getItemsAfterOrders().empty() &&
+                      UnitCapacityUtils::getUnitCapacities(unit, appData).hasSwimSource;
+  const auto normalizeX = [&](int x)
+  {
+    return wrap ? MapUtils::wrapMapXCoordinate(x, wrap->minX, wrap->maxX) : x;
+  };
+  std::set<std::wstring> warnedTypes;
+  std::set<std::pair<int, int>> warnedRegions;
+  const auto warnMissingRegion = [&](int x, int y)
+  {
+    if (warnedRegions.insert({ x, y }).second)
+      unit.addWarning(L"Unknown region at " +
+                      MapUtils::formatCoordinates(x, y, unit.getZCoordinate(), false) +
+                      L"; add region information.");
+  };
+  if (path.isSail)
+  {
+    const auto& start = path.coordinates.front();
+    const int x = normalizeX(start.first);
+    if (!appData.regionRepository().findByCoordinates(x, start.second, unit.getZCoordinate()))
+      warnMissingRegion(x, start.second);
+  }
+  for (std::size_t index = 1; index < path.coordinates.size(); ++index)
+  {
+    const int x = normalizeX(path.coordinates[index].first);
+    const int y = path.coordinates[index].second;
+    const Region* destination = appData.regionRepository().findByCoordinates(x, y, unit.getZCoordinate());
+    if (!destination)
+    {
+      warnMissingRegion(x, y);
+      continue;
+    }
+    if (path.isSail)
+      continue;
+
+    if (!canSwim && destination->isWater() && warnedRegions.insert({ x, y }).second)
+    {
+      unit.addWarning(L"Cannot MOVE/ADVANCE into water at " +
+                      MapUtils::formatCoordinates(x, y, unit.getZCoordinate(), false) +
+                      L": unit has no swimming capacity.");
+    }
+
+    const auto& [originX, originY] = path.coordinates[index - 1];
+    const Region* origin = appData.regionRepository().findByCoordinates(normalizeX(originX), originY, unit.getZCoordinate());
+    const int cost = origin
+      ? destination->getMovementCost(*origin, appData.appConfig(), appData.structureRepository(), path.isSail,
+                                    wrap ? static_cast<long long>(wrap->maxX) - wrap->minX + 1 : 0)
+      : destination->getMovementCost(appData.appConfig(), path.isSail);
+    if (cost != -1)
+    {
+      continue;
+    }
+
+    appData.appConfig().registerRegionType(destination->getRegionType());
+    const auto terrain = StringUtils::toLower(destination->getRegionType());
+    if (warnedTypes.insert(terrain).second)
+    {
+      unit.addWarning(L"Unknown movement cost for region type '" + terrain +
+                      L"'; update Settings > Region movement costs.");
+    }
+  }
+}
+
+void checkMovementCostWarningsForMainFaction(AppData& appData, int mainFactionNumber)
+{
+  std::map<int, std::optional<MapUtils::HorizontalWrap>> wraps;
+  const auto wrapForLevel = [&](int z) -> const std::optional<MapUtils::HorizontalWrap>&
+  {
+    auto found = wraps.find(z);
+    if (found == wraps.end())
+    {
+      std::vector<const Region*> regions;
+      const auto& repository = appData.regionRepository();
+      for (std::size_t index = 0; index < repository.size(); ++index)
+      {
+        const Region& region = repository.at(index);
+        if (region.getZCoordinate() == z)
+          regions.push_back(&region);
+      }
+      found = wraps.emplace(z, MapUtils::findHorizontalWrap(regions)).first;
+    }
+    return found->second;
+  };
+  auto& units = appData.unitRepository();
+  for (std::size_t index = 0; index < units.size(); ++index)
+  {
+    const Unit& view = units.at(index);
+    if (view.getFactionNumber() == mainFactionNumber)
+    {
+      if (Unit* unit = units.findByNumber(view.getUnitNumber()))
+      {
+        checkUnknownMovementCosts(appData, *unit, unit->getOrders(), 0, wrapForLevel(unit->getZCoordinate()));
+      }
+    }
+  }
+
+  auto& newUnits = appData.unitNewRepository();
+  for (std::size_t index = 0; index < newUnits.size(); ++index)
+  {
+    const UnitNew& view = newUnits.at(index);
+    const Unit* origin = units.findByNumber(view.getOriginUnit());
+    if (!origin || origin->getFactionNumber() != mainFactionNumber)
+    {
+      continue;
+    }
+    if (UnitNew* unit = newUnits.findByNumberAndCoordinates(
+          view.getUnitNumber(), view.getXCoordinate(), view.getYCoordinate(), view.getZCoordinate()))
+    {
+      checkUnknownMovementCosts(appData, *unit, origin->getOrders(), view.getUnitNumber(),
+                                wrapForLevel(unit->getZCoordinate()));
     }
   }
 }
@@ -2305,6 +2593,7 @@ void OrderWarningService::runForMainFaction(AppData& appData)
   checkStudyWarningsForMainFaction(appData, mainFactionNumber);
   checkTeachWarningsForMainFaction(appData, mainFactionNumber);
   checkMoveCapacityWarningsForMainFaction(appData, mainFactionNumber);
+  checkMovementCostWarningsForMainFaction(appData, mainFactionNumber);
   checkPromoteWarningsForMainFaction(appData, mainFactionNumber);
   updateFutureStructureIdsForMainFaction(appData, mainFactionNumber);
   checkShipCapacityWarningsForMainFaction(appData, mainFactionNumber);

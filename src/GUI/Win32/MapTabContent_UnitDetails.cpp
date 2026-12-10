@@ -41,6 +41,7 @@
 #include "GUI/Win32/ControlIds.hpp"
 #include "GUI/Win32/OrdersEditorUtils.hpp"
 #include "Function/AppDataUtils.hpp"
+#include "Function/BattleFormattingUtils.hpp"
 #include "Function/CommandSimulationService.hpp"
 #include "Function/MapUtils.hpp"
 #include "Function/MonthUtils.hpp"
@@ -88,30 +89,9 @@ void MapTabContent::populateUnitsForSelectedRegion()
   // Compute the latest report period to filter out stale units.
   int latestMonth = 0;
   int latestYear = 0;
-  {
-    const auto& reportRepository = appData_->reportRepository();
-    for (std::size_t i = 0; i < reportRepository.size(); ++i)
-    {
-      const Report& report = reportRepository.at(i);
-      const int rm = report.getMonth();
-      const int ry = report.getYear();
-      if (rm >= 1 && rm <= 12 && ry > 0)
-      {
-        if (ry > latestYear || (ry == latestYear && rm > latestMonth))
-        {
-          latestMonth = rm;
-          latestYear = ry;
-        }
-      }
-    }
-  }
-  const bool hasLatestPeriod = (latestMonth >= 1 && latestMonth <= 12 && latestYear > 0);
+  const bool hasLatestPeriod = appData_->reportRepository().getLatestPeriod(latestMonth, latestYear) &&
+    latestMonth >= 1 && latestMonth <= 12 && latestYear > 0;
 
-  // Battle indicators must reflect the currently displayed turn, not the
-  // repository's globally latest battle period (which may be an older turn).
-  const int latestBattleMonth = latestMonth;
-  const int latestBattleYear = latestYear;
-  const bool hasLatestBattlePeriod = hasLatestPeriod;
   int row = 0;
 
   for (std::size_t index = 0; index < unitRepository.size(); ++index)
@@ -209,19 +189,8 @@ void MapTabContent::populateUnitsForSelectedRegion()
     const std::wstring monthLongOrder = OrderParsingUtils::findMonthLongOrderText(
       OrderParsingUtils::filterOrdersIgnoringFormBlocks(unit.getOrders()));
     const std::wstring warningIndicator = unit.getWarnings().empty() ? L"" : L"!";
-    const bool isDamagedInLatestBattle = hasLatestBattlePeriod &&
-      appData_->battleRepository().isUnitDamagedInAnyBattleForPeriod(
-        unit.getUnitNumber(),
-        latestBattleMonth,
-        latestBattleYear
-      );
-    const bool isParticipantInLatestBattle = hasLatestBattlePeriod && appData_->battleRepository().isParticipantInAnyBattleForPeriod(
-        unit.getUnitNumber(),
-        latestBattleMonth,
-        latestBattleYear
-      );
-    const std::wstring damagedIndicator = isDamagedInLatestBattle ? L"x" : L"";
-    const std::wstring battleIndicator = isParticipantInLatestBattle ? L"x" : L"";
+    const auto battleIndicators = BattleFormattingUtils::getUnitBattleIndicatorsForLatestReport(
+      appData_->reportRepository(), appData_->battleRepository(), unit.getUnitNumber());
 
     // Units-list column maintenance:
     // 1. Add the title and width to kUnitsListColumns in MapTabContent_private.hpp.
@@ -239,8 +208,8 @@ void MapTabContent::populateUnitsForSelectedRegion()
     ListView_SetItemText(unitsList_, row, 8, const_cast<LPWSTR>(skills.c_str()));
     ListView_SetItemText(unitsList_, row, 9, const_cast<LPWSTR>(monthLongOrder.c_str()));
     ListView_SetItemText(unitsList_, row, 10, const_cast<LPWSTR>(warningIndicator.c_str()));
-    ListView_SetItemText(unitsList_, row, 11, const_cast<LPWSTR>(battleIndicator.c_str()));
-    ListView_SetItemText(unitsList_, row, 12, const_cast<LPWSTR>(damagedIndicator.c_str()));
+    ListView_SetItemText(unitsList_, row, 11, const_cast<LPWSTR>(battleIndicators.participation.c_str()));
+    ListView_SetItemText(unitsList_, row, 12, const_cast<LPWSTR>(battleIndicators.damage.c_str()));
 
     if (!previousSelectedUnitIsNew && previousSelectedUnitNumber != 0 &&
         unit.getUnitNumber() == previousSelectedUnitNumber)
@@ -1244,7 +1213,7 @@ void MapTabContent::updateSelectedUnitDetailsByNumber(int unitNumber)
     const Unit* originUnit = appData_->unitRepository().findByNumber(unitNew->getOriginUnit());
     updateUnitMovePath(originUnit ? originUnit->getOrders() : std::vector<std::wstring> {},
                        unitNew->getUnitNumber(), unitNew->getXCoordinate(),
-                       unitNew->getYCoordinate(), unitNew->getZCoordinate());
+                       unitNew->getYCoordinate(), unitNew->getZCoordinate(), unitNew->getMoves(*appData_));
     if (ordersEditor_)
     {
       if (originUnit)
@@ -1305,7 +1274,7 @@ void MapTabContent::updateSelectedUnitDetailsByNumber(int unitNumber)
   updateUnitWeightAndCapacities(unit);
 
   updateUnitMovePath(unit->getOrders(), 0, unit->getXCoordinate(),
-                     unit->getYCoordinate(), unit->getZCoordinate());
+                     unit->getYCoordinate(), unit->getZCoordinate(), unit->getMoves(*appData_));
 
   const std::wstring ordersText = StringUtils::joinLines(unit->getOrders()) + L"\r\n";
   SetWindowTextW(ordersEditor_, ordersText.c_str());
@@ -1333,13 +1302,12 @@ void MapTabContent::updateSelectedUnitDetailsByNumber(int unitNumber)
 }
 
 void MapTabContent::updateUnitMovePath(const std::vector<std::wstring>& originOrders,
-                                       int newUnitNumber, int x, int y, int z)
+                                       int newUnitNumber, int x, int y, int z, int movementPoints)
 {
   const auto path = MapUtils::calculateUnitMovePath(originOrders, newUnitNumber, x, y);
   movePathCoordinates_.clear();
   movePathIsSail_ = false;
-  movePathHasNegativeCapacity_ = false;
-  movePathSailRouteInvalid_ = false;
+  movePathStepStates_.clear();
   if (path.coordinates.empty() || (path.isSail && !hasShipOwnerSkillValues_))
   {
     return;
@@ -1349,32 +1317,15 @@ void MapTabContent::updateUnitMovePath(const std::vector<std::wstring>& originOr
   movePathIsSail_ = path.isSail;
   if (!path.isSail)
   {
-    movePathHasNegativeCapacity_ = capacityWalkDisplay_ < 0;
+    movePathStepStates_ = MapUtils::evaluateMovePath(
+      path, z, movementPoints, showSwimCapacity_, *appData_, horizontalWrap_, capacityWalkDisplay_ < 0);
     return;
   }
 
-  if (!shipIsCapableOfFlying_)
-  {
-    const RegionRepository& regionRepo = appData_->regionRepository();
-    for (std::size_t index = 0; index + 1 < movePathCoordinates_.size(); ++index)
-    {
-      const auto& start = movePathCoordinates_[index];
-      const auto& end = movePathCoordinates_[index + 1];
-      const int startX = horizontalWrap_
-        ? MapUtils::wrapMapXCoordinate(start.first, horizontalWrap_->minX, horizontalWrap_->maxX) : start.first;
-      const int endX = horizontalWrap_
-        ? MapUtils::wrapMapXCoordinate(end.first, horizontalWrap_->minX, horizontalWrap_->maxX) : end.first;
-      const Region* startRegion = regionRepo.findByCoordinates(startX, start.second, z);
-      const Region* endRegion = regionRepo.findByCoordinates(endX, end.second, z);
-      if (!(startRegion && startRegion->isOcean()) && !(endRegion && endRegion->isOcean()))
-      {
-        movePathSailRouteInvalid_ = true;
-        break;
-      }
-    }
-  }
   const bool shipSkillInsufficient = shipOwnerSailingDisplay_ < shipSkillNeedDisplay_;
-  movePathHasNegativeCapacity_ = movePathSailRouteInvalid_ || shipFreeCapacityDisplay_ < 0 || shipSkillInsufficient;
+  movePathStepStates_ = MapUtils::evaluateMovePath(
+    path, z, movementPoints, showSwimCapacity_, *appData_, horizontalWrap_,
+    shipFreeCapacityDisplay_ < 0 || shipSkillInsufficient, shipIsFlying_);
 }
 
 void MapTabContent::drawUnitFlagsLabel(const DRAWITEMSTRUCT& drawItem)
@@ -1481,11 +1432,9 @@ void MapTabContent::clearSelectedUnitDetails()
   showSwimCapacity_ = false;
   hasShipCapacityValues_ = false;
   hasShipOwnerSkillValues_ = false;
-  shipIsCapableOfFlying_ = false;
   movePathCoordinates_.clear();
   movePathIsSail_ = false;
-  movePathHasNegativeCapacity_ = false;
-  movePathSailRouteInvalid_ = false;
+  movePathStepStates_.clear();
   if (unitCapacitiesLabel_)
   {
     InvalidateRect(unitCapacitiesLabel_, nullptr, TRUE);
@@ -1575,7 +1524,6 @@ void MapTabContent::updateUnitWeightAndCapacities(const Unit* unit)
   hasShipCapacityValues_   = ship.hasCapacityValues;
   hasShipOwnerSkillValues_ = ship.hasOwnerSkillValues;
   shipIsFlying_            = ship.isFlying;
-  shipIsCapableOfFlying_   = ship.isCapableOfFlying;
 
   wchar_t weightText[128];
   swprintf_s(weightText, sizeof(weightText) / sizeof(weightText[0]), L"Weight: %d", caps.totalWeight);

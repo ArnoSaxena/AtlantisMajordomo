@@ -41,6 +41,7 @@
 #include "Data/Unit.hpp"
 #include "Data/UnitNew.hpp"
 #include "Function/MapUtils.hpp"
+#include "Function/BattleFormattingUtils.hpp"
 #include "Function/OrderItemTokenUtils.hpp"
 #include "Function/OrderParsingUtils.hpp"
 #include "Function/SkillFormattingUtils.hpp"
@@ -417,30 +418,8 @@ void MapTabContentQt::populateUnitsForSelectedRegion()
 
     int latestMonth = 0;
     int latestYear = 0;
-    {
-        const auto& reportRepository = appData_->reportRepository();
-        for (std::size_t i = 0; i < reportRepository.size(); ++i)
-        {
-            const Report& report = reportRepository.at(i);
-            const int rm = report.getMonth();
-            const int ry = report.getYear();
-            if (rm >= 1 && rm <= 12 && ry > 0)
-            {
-                if (ry > latestYear || (ry == latestYear && rm > latestMonth))
-                {
-                    latestMonth = rm;
-                    latestYear = ry;
-                }
-            }
-        }
-    }
-    const bool hasLatestPeriod = (latestMonth >= 1 && latestMonth <= 12 && latestYear > 0);
-
-    // Battle indicators must reflect the currently displayed turn, not the
-    // repository's globally latest battle period (which may be an older turn).
-    const int latestBattleMonth = latestMonth;
-    const int latestBattleYear = latestYear;
-    const bool hasLatestBattlePeriod = hasLatestPeriod;
+    const bool hasLatestPeriod = appData_->reportRepository().getLatestPeriod(latestMonth, latestYear) &&
+        latestMonth >= 1 && latestMonth <= 12 && latestYear > 0;
 
     int selectedRow = -1;
 
@@ -571,14 +550,8 @@ void MapTabContentQt::populateUnitsForSelectedRegion()
             OrderParsingUtils::filterOrdersIgnoringFormBlocks(unit.getOrders()));
         const std::wstring warningIndicator = unit.getWarnings().empty() ? L"" : L"!";
 
-        const bool isDamagedInLatestBattle = hasLatestBattlePeriod &&
-            appData_->battleRepository().isUnitDamagedInAnyBattleForPeriod(
-                unit.getUnitNumber(), latestBattleMonth, latestBattleYear);
-        const bool isParticipantInLatestBattle = hasLatestBattlePeriod &&
-            appData_->battleRepository().isParticipantInAnyBattleForPeriod(
-                unit.getUnitNumber(), latestBattleMonth, latestBattleYear);
-        const std::wstring battleIndicator = isParticipantInLatestBattle ? L"x" : L"";
-        const std::wstring damagedIndicator = isDamagedInLatestBattle ? L"x" : L"";
+        const auto battleIndicators = BattleFormattingUtils::getUnitBattleIndicatorsForLatestReport(
+            appData_->reportRepository(), appData_->battleRepository(), unit.getUnitNumber());
 
         appendUnitRow(unit.getUnitNumber(),
                       unitNumberText,
@@ -592,8 +565,8 @@ void MapTabContentQt::populateUnitsForSelectedRegion()
                       skillsText,
                       monthLongOrderText,
                       warningIndicator,
-                      battleIndicator,
-                      damagedIndicator);
+                      battleIndicators.participation,
+                      battleIndicators.damage);
 
         for (std::size_t newIndex = 0; newIndex < unitNewRepository.size(); ++newIndex)
         {
@@ -1240,7 +1213,7 @@ void MapTabContentQt::populateSkillsList(const Unit* unit)
         QListWidgetItem* item = new QListWidgetItem(toQString(line), unitSkillsList_);
         if (StringUtils::normalizeToken(skillToken) == combatMagicSkill)
         {
-            item->setForeground(QBrush(Qt::red));
+            item->setForeground(QBrush(QColor(255, 165, 0)));
         }
     }
 
@@ -1637,7 +1610,7 @@ void MapTabContentQt::updateSelectedUnitDetailsByNumber(int unitNumber)
         const Unit* originUnit = appData_->unitRepository().findByNumber(unitNew->getOriginUnit());
         updateUnitMovePath(originUnit ? originUnit->getOrders() : std::vector<std::wstring> {},
                            unitNew->getUnitNumber(), unitNew->getXCoordinate(),
-                           unitNew->getYCoordinate(), unitNew->getZCoordinate());
+                           unitNew->getYCoordinate(), unitNew->getZCoordinate(), unitNew->getMoves(*appData_));
         if (ordersEditor_)
         {
             ordersEditor_->clear();
@@ -1684,13 +1657,13 @@ void MapTabContentQt::updateSelectedUnitDetailsByNumber(int unitNumber)
     }
 
     updateUnitMovePath(unit->getOrders(), 0, unit->getXCoordinate(),
-                       unit->getYCoordinate(), unit->getZCoordinate());
+                       unit->getYCoordinate(), unit->getZCoordinate(), unit->getMoves(*appData_));
 
     setOrdersEditingEnabled(canEditOrdersForUnit(unit));
 }
 
 void MapTabContentQt::updateUnitMovePath(const std::vector<std::wstring>& originOrders,
-                                         int newUnitNumber, int x, int y, int z)
+                                         int newUnitNumber, int x, int y, int z, int movementPoints)
 {
     if (!mapCanvas_)
     {
@@ -1704,30 +1677,16 @@ void MapTabContentQt::updateUnitMovePath(const std::vector<std::wstring>& origin
         return;
     }
 
-    bool routeInvalid = false;
     bool negativeCapacity = capacityWalkDisplay_ < 0;
     if (path.isSail)
     {
-        if (!shipIsFlying_)
-        {
-            const RegionRepository& regionRepository = appData_->regionRepository();
-            for (std::size_t index = 0; index + 1 < path.coordinates.size(); ++index)
-            {
-                const auto& start = path.coordinates[index];
-                const auto& end = path.coordinates[index + 1];
-                const Region* startRegion = regionRepository.findByCoordinates(mapCanvas_->normalizeMapX(start.first), start.second, z);
-                const Region* endRegion = regionRepository.findByCoordinates(mapCanvas_->normalizeMapX(end.first), end.second, z);
-                if (!(startRegion && startRegion->isOcean()) && !(endRegion && endRegion->isOcean()))
-                {
-                    routeInvalid = true;
-                    break;
-                }
-            }
-        }
         const bool shipSkillInsufficient = shipOwnerSailingDisplay_ < shipSkillNeedDisplay_;
-        negativeCapacity = routeInvalid || shipFreeCapacityDisplay_ < 0 || shipSkillInsufficient;
+        negativeCapacity = shipFreeCapacityDisplay_ < 0 || shipSkillInsufficient;
     }
-    mapCanvas_->setMovePathOverlay(path.coordinates, path.isSail, negativeCapacity, routeInvalid);
+    const auto stepStates = MapUtils::evaluateMovePath(
+        path, z, movementPoints, showSwimCapacity_, *appData_, mapCanvas_->horizontalWrap(),
+        negativeCapacity, shipIsFlying_);
+    mapCanvas_->setMovePathOverlay(path.coordinates, path.isSail, stepStates);
 }
 
 void MapTabContentQt::clearSelectedUnitDetails()

@@ -27,6 +27,8 @@
 #include "Function/OrderWarningService.hpp"
 
 #include <algorithm>
+#include <iterator>
+#include <tuple>
 #include <vector>
 
 namespace OrderChecksUtils
@@ -34,23 +36,49 @@ namespace OrderChecksUtils
 
 namespace
 {
-int encodeWarningUnitNumber(const AppData& appData, int unitNumber)
+std::optional<UnitSearchUtils::UnitSelectionTarget> selectWarningUnit(
+  const AppData& appData, const UnitSearchUtils::UnitSelectionTarget& selectedUnit, bool forward)
 {
-  if (appData.unitRepository().findByNumber(unitNumber) != nullptr)
+  using UnitSearchUtils::UnitSelectionTarget;
+  std::vector<UnitSelectionTarget> warningUnits;
+  for (const auto& warning : AppDataUtils::getWarningsForLatestPeriod(appData))
   {
-    return unitNumber;
+    warningUnits.push_back({warning.unitNumber, warning.isNewUnit,
+                            warning.xCoordinate, warning.yCoordinate, warning.zCoordinate});
+  }
+  if (warningUnits.empty())
+  {
+    return std::nullopt;
   }
 
-  for (std::size_t index = 0; index < appData.unitNewRepository().size(); ++index)
+  const auto key = [](const UnitSelectionTarget& unit)
   {
-    const UnitNew& unitNew = appData.unitNewRepository().at(index);
-    if (unitNew.getUnitNumber() == unitNumber && !unitNew.getWarnings().empty())
-    {
-      return -unitNumber;
-    }
+    return std::tie(unit.unitNumber, unit.isNewUnit, unit.xCoordinate, unit.yCoordinate, unit.zCoordinate);
+  };
+  std::sort(warningUnits.begin(), warningUnits.end(), [&](const auto& left, const auto& right)
+  {
+    return key(left) < key(right);
+  });
+  warningUnits.erase(std::unique(warningUnits.begin(), warningUnits.end(),
+    [&](const auto& left, const auto& right) { return key(left) == key(right); }), warningUnits.end());
+
+  const auto selected = std::find_if(warningUnits.begin(), warningUnits.end(), [&](const auto& unit)
+  {
+    return unit.unitNumber == selectedUnit.unitNumber && unit.isNewUnit == selectedUnit.isNewUnit &&
+      (!unit.isNewUnit || (unit.xCoordinate == selectedUnit.xCoordinate &&
+                          unit.yCoordinate == selectedUnit.yCoordinate &&
+                          unit.zCoordinate == selectedUnit.zCoordinate));
+  });
+  if (selected == warningUnits.end())
+  {
+    return forward ? warningUnits.front() : warningUnits.back();
   }
 
-  return unitNumber;
+  const auto index = static_cast<std::size_t>(std::distance(warningUnits.begin(), selected));
+  const auto targetIndex = forward
+    ? (index + 1) % warningUnits.size()
+    : (index + warningUnits.size() - 1) % warningUnits.size();
+  return warningUnits[targetIndex];
 }
 }
 
@@ -84,64 +112,16 @@ void runOrderChecksForMainFaction(AppData& appData,
   }
 }
 
-int selectPreviousWarningUnitNumber(const AppData& appData, int selectedUnitNumber, bool selectedUnitIsNew)
+std::optional<UnitSearchUtils::UnitSelectionTarget> selectPreviousWarningUnit(
+  const AppData& appData, const UnitSearchUtils::UnitSelectionTarget& selectedUnit)
 {
-  std::vector<int> warningUnits = AppDataUtils::getWarningUnitNumbersForLatestPeriod(appData);
-  if (warningUnits.empty())
-  {
-    return 0;
-  }
-
-  std::sort(warningUnits.begin(), warningUnits.end());
-
-  const int selectedReference = selectedUnitIsNew ? -selectedUnitNumber : selectedUnitNumber;
-  int selectedIndex = -1;
-  for (int index = 0; index < static_cast<int>(warningUnits.size()); ++index)
-  {
-    if (encodeWarningUnitNumber(appData, warningUnits[static_cast<std::size_t>(index)]) == selectedReference)
-    {
-      selectedIndex = index;
-      break;
-    }
-  }
-
-  int targetIndex = selectedIndex - 1;
-  if (selectedIndex < 0 || targetIndex < 0)
-  {
-    targetIndex = static_cast<int>(warningUnits.size()) - 1;
-  }
-
-  return encodeWarningUnitNumber(appData, warningUnits[static_cast<std::size_t>(targetIndex)]);
+  return selectWarningUnit(appData, selectedUnit, false);
 }
 
-int selectNextWarningUnitNumber(const AppData& appData, int selectedUnitNumber, bool selectedUnitIsNew)
+std::optional<UnitSearchUtils::UnitSelectionTarget> selectNextWarningUnit(
+  const AppData& appData, const UnitSearchUtils::UnitSelectionTarget& selectedUnit)
 {
-  std::vector<int> warningUnits = AppDataUtils::getWarningUnitNumbersForLatestPeriod(appData);
-  if (warningUnits.empty())
-  {
-    return 0;
-  }
-
-  std::sort(warningUnits.begin(), warningUnits.end());
-
-  const int selectedReference = selectedUnitIsNew ? -selectedUnitNumber : selectedUnitNumber;
-  int selectedIndex = -1;
-  for (int index = 0; index < static_cast<int>(warningUnits.size()); ++index)
-  {
-    if (encodeWarningUnitNumber(appData, warningUnits[static_cast<std::size_t>(index)]) == selectedReference)
-    {
-      selectedIndex = index;
-      break;
-    }
-  }
-
-  int targetIndex = selectedIndex + 1;
-  if (selectedIndex < 0 || targetIndex >= static_cast<int>(warningUnits.size()))
-  {
-    targetIndex = 0;
-  }
-
-  return encodeWarningUnitNumber(appData, warningUnits[static_cast<std::size_t>(targetIndex)]);
+  return selectWarningUnit(appData, selectedUnit, true);
 }
 
 } // namespace OrderChecksUtils

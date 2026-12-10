@@ -42,6 +42,23 @@ AppData::AppData(Repositories repositories)
   , structInfoRepository_(repositories.structureInfo)
   , orderRepository_(repositories.orders)
 {
+  reportRepository_.setAppConfig(*appConfig_, false);
+}
+
+AppConfig& AppData::appConfig()
+{
+  return *appConfig_;
+}
+
+const AppConfig& AppData::appConfig() const
+{
+  return *appConfig_;
+}
+
+void AppData::setAppConfig(AppConfig& config)
+{
+  appConfig_ = &config;
+  reportRepository_.setAppConfig(config);
 }
 
 AppData& AppData::getInstance()

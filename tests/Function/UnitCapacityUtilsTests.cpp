@@ -42,9 +42,44 @@ class EmptyRepositoryMock : public Repository
 {
 };
 
+class ShipMovementItemMock : public Item
+{
+public:
+  ShipMovementItemMock(std::wstring token, int speed)
+    : Item(token, token, 0, false, false, false, false, false, 0, 0, 0, 0, 0, false)
+    , token_(std::move(token))
+    , speed_(speed)
+  {
+  }
+
+  const std::wstring& getIdentifierToken() const override { return token_; }
+  const std::wstring& getItemName() const override { return token_; }
+  int getShipSpeedHexesPerMonth() const override { return speed_; }
+  int getMoves() const override { return 99; }
+
+private:
+  std::wstring token_;
+  int speed_;
+};
+
 class ItemRepositoryMock : public ItemRepository
 {
 public:
+  void addShip(const std::wstring& token, int speed)
+  {
+    items.push_back(std::make_unique<ShipMovementItemMock>(token, speed));
+  }
+
+  int calculateMoves(const std::map<std::wstring, int>& itemCounts) const override
+  {
+    ++landMoveCalls;
+    receivedMoveItems = itemCounts;
+    return 3;
+  }
+
+  mutable int landMoveCalls{ 0 };
+  mutable std::map<std::wstring, int> receivedMoveItems;
+
   Item& addItem(const std::wstring& token,
                 const std::wstring& name,
                 int weight,
@@ -340,6 +375,215 @@ struct UnitCapacityUtilsFixture
 
 } // namespace
 
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "Unit move rate uses post-order inventory instead of reported men", "[Unit][Moves]")
+{
+  auto& unit = units.addUnit(1, 0, 1, 2, 1, { { L"PEAS", 10 } });
+  const std::map<std::wstring, int> projected{ { L"ELVE", 2 } };
+  unit.setItemsAfterOrders(projected);
+
+  CHECK(unit.getMoves(appData) == 3);
+  CHECK(items.receivedMoveItems == projected);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "Unit move rate does not fall back after all men leave", "[Unit][Moves]")
+{
+  auto& unit = units.addUnit(1, 0, 1, 2, 1, { { L"PEAS", 10 } });
+  unit.setItemsAfterOrders({});
+
+  CHECK(unit.getMoves(appData) == 3);
+  CHECK(items.receivedMoveItems.empty());
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitNew move rate uses men received after orders", "[UnitNew][Moves]")
+{
+  units.addUnit(1, 0, 1, 2, 1, {});
+  auto& unit = newUnits.addNewUnit(7, 0, 1, 2, 1, {});
+  const std::map<std::wstring, int> projected{ { L"ELVE", 2 } };
+  unit.setItemsAfterOrders(projected);
+
+  CHECK(unit.getMoves(appData) == 3);
+  CHECK(items.receivedMoveItems == projected);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitNew move rate does not fall back after all men leave", "[UnitNew][Moves]")
+{
+  units.addUnit(1, 0, 1, 2, 1, {});
+  auto& unit = newUnits.addNewUnit(7, 0, 1, 2, 1, { { L"PEAS", 10 } });
+  unit.setItemsAfterOrders({});
+
+  CHECK(unit.getMoves(appData) == 3);
+  CHECK(items.receivedMoveItems.empty());
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL movement uses ship speed without calculating men or mount speed", "[Unit][Moves][Sail]")
+{
+  items.addShip(L"BOAT", 6);
+  structureInfo.addInfo(L"Fleet", true, false);
+  structures.addStructure(10, 1, 2, 1, L"Fleet", L"", false, 0, { { L"BOAT", 1 } });
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {});
+  unit.setOrders({ L"@sail N" });
+
+  CHECK(unit.getMoves(appData) == 6);
+  CHECK(items.landMoveCalls == 0);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL fleet movement uses its slowest ship regardless of quantities", "[Unit][Moves][Sail]")
+{
+  items.addShip(L"BOAT", 4);
+  items.addShip(L"SHIP", 8);
+  structureInfo.addInfo(L"Fleet", true, false);
+  structures.addStructure(10, 1, 2, 1, L"Fleet", L"", false, 0, { { L"BOAT", 1 }, { L"SHIP", 100 } });
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {});
+  unit.setOrders({ L"SAIL N" });
+
+  CHECK(unit.getMoves(appData) == 4);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL returns zero when any fleet ship has unknown speed", "[Unit][Moves][Sail]")
+{
+  items.addShip(L"BOAT", 0);
+  items.addShip(L"SHIP", 8);
+  structureInfo.addInfo(L"Fleet", true, false);
+  structures.addStructure(10, 1, 2, 1, L"Fleet", L"", false, 0, { { L"BOAT", 1 }, { L"SHIP", 1 } });
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {});
+  unit.setOrders({ L"SAIL N" });
+
+  CHECK(unit.getMoves(appData) == 0);
+  CHECK(items.landMoveCalls == 0);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL does not substitute another ship for a missing fleet definition", "[Unit][Moves][Sail]")
+{
+  items.addShip(L"SHIP", 8);
+  structureInfo.addInfo(L"Fleet", true, false, L"SHIP");
+  structures.addStructure(10, 1, 2, 1, L"Fleet", L"", false, 0, { { L"UNKNOWN", 1 }, { L"SHIP", 1 } });
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {});
+  unit.setOrders({ L"SAIL N" });
+
+  CHECK(unit.getMoves(appData) == 0);
+  CHECK(items.landMoveCalls == 0);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL ignores zero-count fleet ships", "[Unit][Moves][Sail]")
+{
+  items.addShip(L"SHIP", 8);
+  structureInfo.addInfo(L"Fleet", true, false);
+  structures.addStructure(10, 1, 2, 1, L"Fleet", L"", false, 0, { { L"UNKNOWN", 0 }, { L"SHIP", 1 } });
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {});
+  unit.setOrders({ L"SAIL N" });
+
+  CHECK(unit.getMoves(appData) == 8);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL resolves single-ship speed from its structure item token", "[Unit][Moves][Sail]")
+{
+  items.addShip(L"BOAT", 6);
+  structureInfo.addInfo(L"Boat", true, false, L"BOAT");
+  structures.addStructure(10, 1, 2, 1, L"Boat", L"My vessel", false);
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {});
+  unit.setOrders({ L"SAIL N" });
+
+  CHECK(unit.getMoves(appData) == 6);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL resolves legacy single-ship speed by item name", "[Unit][Moves][Sail]")
+{
+  items.addShip(L"BOAT", 6);
+  structureInfo.addInfo(L"Boat", true, false);
+  structures.addStructure(10, 1, 2, 1, L"Boat", L"BOAT", false);
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {});
+  unit.setOrders({ L"SAIL N" });
+
+  CHECK(unit.getMoves(appData) == 6);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL without a ship never falls back to land movement", "[Unit][Moves][Sail]")
+{
+  auto& unit = units.addUnit(1, 0, 1, 2, 1, {});
+  unit.setOrders({ L"SAIL N" });
+
+  CHECK(unit.getMoves(appData) == 0);
+  CHECK(items.landMoveCalls == 0);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "MOVE aboard a ship still uses men and mount movement", "[Unit][Moves]")
+{
+  items.addShip(L"BOAT", 6);
+  structureInfo.addInfo(L"Boat", true, false, L"BOAT");
+  structures.addStructure(10, 1, 2, 1, L"Boat", L"", false);
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {});
+  unit.setOrders({ L"MOVE N" });
+
+  CHECK(unit.getMoves(appData) == 3);
+  CHECK(items.landMoveCalls == 1);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "ADVANCE aboard a ship still uses men and mount movement", "[Unit][Moves]")
+{
+  items.addShip(L"BOAT", 6);
+  structureInfo.addInfo(L"Boat", true, false, L"BOAT");
+  structures.addStructure(10, 1, 2, 1, L"Boat", L"", false);
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {});
+  unit.setOrders({ L"ADVANCE N" });
+
+  CHECK(unit.getMoves(appData) == 3);
+  CHECK(items.landMoveCalls == 1);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL uses the ship boarded after orders", "[Unit][Moves][Sail]")
+{
+  items.addShip(L"BOAT", 6);
+  structureInfo.addInfo(L"Boat", true, false, L"BOAT");
+  structures.addStructure(10, 1, 2, 1, L"Boat", L"", false);
+  auto& unit = units.addUnit(1, 0, 1, 2, 1, {}, 10);
+  unit.setOrders({ L"ENTER 10", L"SAIL N" });
+
+  CHECK(unit.getMoves(appData) == 6);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "SAIL cannot use a ship the unit is leaving", "[Unit][Moves][Sail]")
+{
+  items.addShip(L"BOAT", 6);
+  structureInfo.addInfo(L"Boat", true, false, L"BOAT");
+  structures.addStructure(10, 1, 2, 1, L"Boat", L"", false);
+  auto& unit = units.addUnit(1, 10, 1, 2, 1, {}, 0);
+  unit.setOrders({ L"LEAVE", L"SAIL N" });
+
+  CHECK(unit.getMoves(appData) == 0);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "FORM SAIL uses ship speed only for the new unit", "[UnitNew][Moves][Sail]")
+{
+  items.addShip(L"BOAT", 6);
+  structureInfo.addInfo(L"Boat", true, false, L"BOAT");
+  structures.addStructure(10, 1, 2, 1, L"Boat", L"", false);
+  auto& origin = units.addUnit(1, 10, 1, 2, 1, {});
+  origin.setOrders({ L"FORM 7", L"SAIL N", L"END", L"WORK" });
+  auto& formed = newUnits.addNewUnit(7, 10, 1, 2, 1, {});
+
+  CHECK(formed.getMoves(appData) == 6);
+  CHECK(items.landMoveCalls == 0);
+  CHECK(origin.getMoves(appData) == 3);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "FORM MOVE does not inherit the origin unit SAIL movement", "[UnitNew][Moves][Sail]")
+{
+  auto& origin = units.addUnit(1, 10, 1, 2, 1, {});
+  origin.setOrders({ L"FORM 7", L"MOVE N", L"END", L"SAIL N" });
+  auto& formed = newUnits.addNewUnit(7, 10, 1, 2, 1, {});
+
+  CHECK(formed.getMoves(appData) == 3);
+  CHECK(items.landMoveCalls == 1);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitNew movement is unknown without its origin orders", "[UnitNew][Moves]")
+{
+  auto& formed = newUnits.addNewUnit(7, 0, 1, 2, 1, {});
+
+  CHECK(formed.getMoves(appData) == 0);
+  CHECK(items.landMoveCalls == 0);
+}
+
 TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils derives all movement capacities from carried items", "[UnitCapacityUtils]")
 {
   items.addItem(L"CARRY", L"Carried item", 2, 10, 5, 3, 4);
@@ -475,7 +719,7 @@ TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils sums flying fleet 
   items.addItem(L"BOAT", L"Boat", 0, 0, 0, 100, 40, false, 3);
   structures.addStructure(
     7, 1, 2, 1, L"fleet", L"Fleet", true, 99,
-    { { L"BOAT", 2 }, { L"MISSING", 1 }, { L"ZERO", 0 } });
+    { { L"BOAT", 2 }, { L"ZERO", 0 } });
   structureInfo.addInfo(L"fleet", true, false);
   const Unit unit(
     1, L"Test Unit", 42, 7, 1, 2, 1,
@@ -490,6 +734,49 @@ TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils sums flying fleet 
   CHECK(capacities.shipSkillNeed == 6);
   CHECK(capacities.isFlying);
   CHECK(capacities.isCapableOfFlying);
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "A mixed fleet cannot fly even when its configured flying flag is true", "[UnitCapacityUtils]")
+{
+  items.addItem(L"BOAT", L"Boat", 0, 0, 0, 100, 0);
+  items.addItem(L"AIRS", L"Airship", 0, 0, 0, 70, 90);
+  structureInfo.addInfo(L"fleet", true, true);
+  structures.addStructure(7, 1, 2, 1, L"fleet", L"Fleet", true, 0, {{L"BOAT", 1}, {L"AIRS", 1}});
+  const Unit unit(1, L"Owner", 42, 7, 1, 2, 1, {}, 0, 0, 0, 0, 0, {}, 6, 10);
+  const auto capacities = UnitCapacityUtils::getShipCapacities(unit, appData);
+  CHECK_FALSE(capacities.isFlying);
+  CHECK_FALSE(capacities.isCapableOfFlying);
+  CHECK(capacities.shipCapacity == 170);
+  const Structure* fleet = structures.findByIdAndCoordinates(7, 1, 2, 1);
+  REQUIRE(fleet != nullptr);
+  CHECK_FALSE(UnitCapacityUtils::isFlyingShip(*fleet, appData));
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "Reported flight capacity determines flight without a separate flying state", "[UnitCapacityUtils]")
+{
+  items.addItem(L"AIRS", L"Airship", 0, 0, 0, 70, 90);
+  structureInfo.addInfo(L"ship", true, false, L"AIRS");
+  structures.addStructure(7, 1, 2, 1, L"ship", L"Airship", false);
+  const Unit unit(1, L"Owner", 42, 7, 1, 2, 1, {}, 0, 0, 0, 0, 0, {}, 6, 10);
+  const auto capacities = UnitCapacityUtils::getShipCapacities(unit, appData);
+  CHECK(capacities.isFlying);
+  CHECK(capacities.isCapableOfFlying);
+  CHECK(capacities.shipCapacity == 90);
+  const Structure* ship = structures.findByIdAndCoordinates(7, 1, 2, 1);
+  REQUIRE(ship != nullptr);
+  CHECK(UnitCapacityUtils::isFlyingShip(*ship, appData));
+}
+
+TEST_CASE_METHOD(UnitCapacityUtilsFixture, "An unknown vessel prevents a fleet from qualifying as flying", "[UnitCapacityUtils]")
+{
+  items.addItem(L"AIRS", L"Airship", 0, 0, 0, 70, 90);
+  structureInfo.addInfo(L"fleet", true, true);
+  structures.addStructure(7, 1, 2, 1, L"fleet", L"Fleet", true, 0, {{L"AIRS", 1}, {L"UNKNOWN", 1}});
+  const Unit unit(1, L"Owner", 42, 7, 1, 2, 1, {}, 0, 0, 0, 0, 0, {}, 6, 10);
+  const auto capacities = UnitCapacityUtils::getShipCapacities(unit, appData);
+  CHECK_FALSE(capacities.isFlying);
+  CHECK_FALSE(capacities.isCapableOfFlying);
+  CHECK(capacities.shipCapacity == 70);
 }
 
 TEST_CASE_METHOD(UnitCapacityUtilsFixture, "UnitCapacityUtils includes projected ship occupants and computes owner sailing contribution", "[UnitCapacityUtils]")

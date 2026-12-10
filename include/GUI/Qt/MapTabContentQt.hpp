@@ -37,7 +37,7 @@ class AppData;
 class Region;
 class Unit;
 class UnitNew;
-namespace UnitSearchUtils { struct UnitSelectionContext; }
+namespace UnitSearchUtils { struct UnitSelectionContext; struct UnitSelectionTarget; }
 
 // Forward-declared Qt widget types (no Qt headers pulled into user headers)
 class QLabel;
@@ -312,7 +312,7 @@ private:
     void updateSelectedUnitFromList();
     void updateSelectedUnitDetailsByNumber(int unitNumber);
     void updateUnitMovePath(const std::vector<std::wstring>& originOrders, int newUnitNumber,
-                            int x, int y, int z);
+                            int x, int y, int z, int movementPoints);
     void clearSelectedUnitDetails();
     void sortUnitsListByColumn(int columnIndex, bool ascending);
     void updateUnitsListSortHeaderMarkers();
@@ -339,6 +339,7 @@ private:
 
     // 7.7 — Navigation / unit search
     void selectUnitInMap(int unitNumber);
+    void selectUnitInMap(const UnitSearchUtils::UnitSelectionTarget& target);
     bool focusOriginUnitForSelectedUnitNew();
     void searchAndSelectUnitById();
     void handleRegionItemContextMenuRequested(QTreeWidget* sourceList, const QPoint& pos);

@@ -25,6 +25,7 @@
 #include "Data/AppData.hpp"
 #include "Data/Commands.hpp"
 #include "Data/Item.hpp"
+#include "Data/Skill.hpp"
 #include "Function/StringUtils.hpp"
 
 #include <algorithm>
@@ -35,6 +36,23 @@
 
 namespace OrderParsingUtils
 {
+bool tryResolveStudySkill(const AppData& appData, const std::wstring& operand, StudySkill& result)
+{
+  result = {};
+  const std::wstring token = StringUtils::toUpper(StringUtils::trimWhitespace(operand));
+  const Skill* definition = appData.skillRepository().findByIdentifier(token);
+  if (!definition &&
+      (token.size() != 4 || !std::all_of(token.begin(), token.end(),
+        [](wchar_t ch) { return ch >= L'A' && ch <= L'Z'; })))
+  {
+    return false;
+  }
+  result.token = definition ? definition->getIdentifierToken() : token;
+  result.definition = definition;
+  result.studyCost = definition ? definition->getStudyCost() : 10;
+  return true;
+}
+
 bool tryParseIntStrict(const std::wstring& value, int& parsed)
 {
   try
@@ -609,9 +627,14 @@ std::wstring findMonthLongOrderText(const std::vector<std::wstring>& orders)
   return L"";
 }
 
-bool tryParseGiveTakeOrder(const std::wstring& orderLine, WarningGiveTakeOrder& parsedOrder)
+bool tryParseGiveTakeOrder(const std::wstring& orderLine, WarningGiveTakeOrder& parsedOrder,
+                          GiveTakeParseError* error)
 {
   parsedOrder = {};
+  if (error)
+  {
+    *error = GiveTakeParseError::None;
+  }
   std::vector<std::wstring> tokens;
   std::vector<bool> tokenWasQuoted;
   if (!tokenizeOrderLine(orderLine, tokens, tokenWasQuoted) || tokens.empty())
@@ -692,6 +715,10 @@ bool tryParseGiveTakeOrder(const std::wstring& orderLine, WarningGiveTakeOrder& 
     ++tokenIndex;
     if (tokenIndex >= tokens.size())
     {
+      if (error)
+      {
+        *error = GiveTakeParseError::MissingItem;
+      }
       return false;
     }
 
@@ -728,6 +755,10 @@ bool tryParseGiveTakeOrder(const std::wstring& orderLine, WarningGiveTakeOrder& 
 
   if (tokenIndex >= tokens.size())
   {
+    if (error)
+    {
+      *error = GiveTakeParseError::MissingItem;
+    }
     return false;
   }
 

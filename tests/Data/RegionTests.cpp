@@ -5,10 +5,15 @@
  * it under the terms of the GNU General Public License, version 3 or later.
  */
 #include "Data/Region.hpp"
+#include "Data/StructureRepository.hpp"
+#include "AppConfig.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <memory>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -16,11 +21,202 @@ struct RegionFixture
 {
   Region region { 1, 2, 3, L"plain", L"Aethermoor", false, L"", L"", L"human", 1000, 1.5, 100, 500, 6, 1, true };
 };
+
+class MovementOriginMock : public Region
+{
+public:
+  MovementOriginMock() : Region(0, 0, 3, L"plain", L"", false, L"", L"", L"", 0) {}
+  int getXCoordinate() const override { return x; }
+  int getYCoordinate() const override { return y; }
+  int getZCoordinate() const override { return z; }
+
+  int x { 1 };
+  int y { 4 };
+  int z { 3 };
+};
+
+class RoadStructureMock : public Structure
+{
+public:
+  RoadStructureMock(const Region& region, std::wstring type)
+    : Structure(1, 0, 0, 0, L"", L"", false, 0, 0),
+      x(region.getXCoordinate()), y(region.getYCoordinate()), z(region.getZCoordinate()),
+      type(std::move(type)) {}
+
+  int getXCoordinate() const override { return x; }
+  int getYCoordinate() const override { return y; }
+  int getZCoordinate() const override { return z; }
+  const std::wstring& getStructureType() const override { return type; }
+
+private:
+  int x;
+  int y;
+  int z;
+  std::wstring type;
+};
+
+class RoadRepositoryMock : public StructureRepository
+{
+public:
+  void addRoad(const Region& region, std::wstring type)
+  {
+    roads.push_back(std::make_unique<RoadStructureMock>(region, std::move(type)));
+  }
+  std::size_t size() const override { return roads.size(); }
+  const Structure& at(std::size_t index) const override { return *roads.at(index); }
+
+private:
+  std::vector<std::unique_ptr<RoadStructureMock>> roads;
+};
+
+struct RoadMovementFixture : RegionFixture
+{
+  AppConfig config { L"unused.config.json" };
+  MovementOriginMock origin;
+  RoadRepositoryMock roads;
+};
 }
 
 TEST_CASE_METHOD(RegionFixture, "Region stores the x coordinate", "[Region]")
 {
   CHECK(region.getXCoordinate() == 1);
+}
+
+TEST_CASE_METHOD(RegionFixture, "Region entry cost follows live terrain settings", "[Region][MovementCost]")
+{
+  AppConfig config(L"unused.config.json");
+  config.setRegionMovementCost(L"plain", 3);
+  CHECK(region.getMovementCost(config) == 3);
+
+  config.setRegionMovementCost(L"plain", 4);
+  CHECK(region.getMovementCost(config) == 4);
+}
+
+TEST_CASE_METHOD(RegionFixture, "Region entry cost is unknown for an unconfigured terrain", "[Region][MovementCost]")
+{
+  AppConfig config(L"unused.config.json");
+  region.setRegionType(L"crystal");
+
+  CHECK(region.getMovementCost(config) == -1);
+}
+
+TEST_CASE_METHOD(RegionFixture, "Sailing entry cost ignores configured terrain cost", "[Region][MovementCost]")
+{
+  AppConfig config(L"unused.config.json");
+  config.setRegionMovementCost(L"plain", 4);
+
+  CHECK(region.getMovementCost(config, true) == 1);
+  CHECK(region.getMovementCost(config) == 4);
+}
+
+TEST_CASE_METHOD(RegionFixture, "Sailing entry cost is known for an unconfigured terrain", "[Region][MovementCost]")
+{
+  AppConfig config(L"unused.config.json");
+  region.setRegionType(L"crystal");
+
+  CHECK(region.getMovementCost(config, true) == 1);
+  CHECK(region.getMovementCost(config) == -1);
+}
+
+TEST_CASE_METHOD(RegionFixture, "Sailing entry cost does not require the global configuration", "[Region][MovementCost]")
+{
+  region.setRegionType(L"crystal");
+
+  CHECK(region.getMovementCost(true) == 1);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "Connecting roads halve an even entry cost", "[Region][MovementCost][Road]")
+{
+  config.setRegionMovementCost(L"plain", 6);
+  roads.addRoad(origin, L"Road N");
+  roads.addRoad(region, L"Road S");
+
+  CHECK(region.getMovementCost(origin, config, roads) == 3);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "Connecting diagonal roads round an odd entry cost up", "[Region][MovementCost][Road]")
+{
+  config.setRegionMovementCost(L"plain", 5);
+  origin.x = 0;
+  origin.y = 3;
+  roads.addRoad(origin, L"Road NE");
+  roads.addRoad(region, L"Road SW");
+
+  CHECK(region.getMovementCost(origin, config, roads) == 3);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "Connecting roads cannot reduce entry cost below one", "[Region][MovementCost][Road]")
+{
+  roads.addRoad(origin, L"Road N");
+  roads.addRoad(region, L"Road S");
+
+  CHECK(region.getMovementCost(origin, config, roads) == 1);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "An origin road alone does not reduce entry cost", "[Region][MovementCost][Road]")
+{
+  config.setRegionMovementCost(L"plain", 4);
+  roads.addRoad(origin, L"Road N");
+
+  CHECK(region.getMovementCost(origin, config, roads) == 4);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "A destination road alone does not reduce entry cost", "[Region][MovementCost][Road]")
+{
+  config.setRegionMovementCost(L"plain", 4);
+  roads.addRoad(region, L"Road S");
+
+  CHECK(region.getMovementCost(origin, config, roads) == 4);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "A road facing away from the origin does not reduce entry cost", "[Region][MovementCost][Road]")
+{
+  config.setRegionMovementCost(L"plain", 4);
+  roads.addRoad(origin, L"Road N");
+  roads.addRoad(region, L"Road N");
+
+  CHECK(region.getMovementCost(origin, config, roads) == 4);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "Roads do not connect regions on different map levels", "[Region][MovementCost][Road]")
+{
+  config.setRegionMovementCost(L"plain", 4);
+  origin.z = 4;
+  roads.addRoad(origin, L"Road N");
+  roads.addRoad(region, L"Road S");
+
+  CHECK(region.getMovementCost(origin, config, roads) == 4);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "A road on another map level does not count as a destination road", "[Region][MovementCost][Road]")
+{
+  config.setRegionMovementCost(L"plain", 4);
+  roads.addRoad(origin, L"Road N");
+  MovementOriginMock otherLevel;
+  otherLevel.x = region.getXCoordinate();
+  otherLevel.y = region.getYCoordinate();
+  otherLevel.z = 4;
+  roads.addRoad(otherLevel, L"Road S");
+
+  CHECK(region.getMovementCost(origin, config, roads) == 4);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "Connecting roads preserve an unknown entry cost", "[Region][MovementCost][Road]")
+{
+  region.setRegionType(L"crystal");
+  roads.addRoad(origin, L"Road N");
+  roads.addRoad(region, L"Road S");
+
+  CHECK(region.getMovementCost(origin, config, roads) == -1);
+}
+
+TEST_CASE_METHOD(RoadMovementFixture, "Sailing ignores the road discount and land entry cost", "[Region][MovementCost][Road]")
+{
+  config.setRegionMovementCost(L"plain", 6);
+  roads.addRoad(origin, L"Road N");
+  roads.addRoad(region, L"Road S");
+
+  CHECK(region.getMovementCost(origin, config, roads, true) == 1);
 }
 
 TEST_CASE_METHOD(RegionFixture, "Region stores the y coordinate", "[Region]")
@@ -335,12 +531,22 @@ TEST_CASE("Region stores zero wages", "[Region]")
   CHECK(region.getWagesMax() == 0);
 }
 
-TEST_CASE("Region identifies ocean terrain", "[Region]")
+TEST_CASE("Region identifies ocean as water", "[Region]")
 {
   Region ocean(1, 2, 3, L"ocean", L"Sea", false, L"", L"", L"none", 0, 0.0, 0, 0, 6, 1, false);
+  CHECK(ocean.isWater());
+}
+
+TEST_CASE("Region identifies lake as water", "[Region]")
+{
+  Region lake(1, 2, 3, L"lake", L"Lake", false, L"", L"", L"none", 0, 0.0, 0, 0, 6, 1, false);
+  CHECK(lake.isWater());
+}
+
+TEST_CASE("Region identifies plain as non-water", "[Region]")
+{
   Region plain(1, 2, 3, L"plain", L"Aethermoor", false, L"", L"", L"human", 1000, 1.5, 100, 500, 6, 1, false);
-  CHECK(ocean.isOcean());
-  CHECK_FALSE(plain.isOcean());
+  CHECK_FALSE(plain.isWater());
 }
 
 TEST_CASE("Region can set and get wages after orders", "[Region]")

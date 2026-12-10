@@ -20,6 +20,7 @@
  */
  
 // 304c89c8-6d3c-4586-b0c4-fad2e67b2f65
+#include "AppConfig.hpp"
 #include "Data/Report.hpp"
 
 #include <algorithm>
@@ -768,7 +769,8 @@ void Report::parseRegions(RegionRepository& regionRepository,
                           ItemRepository& itemRepository,
                           FactionRepository& factionRepository,
                           int shipStructureIdThreshold,
-                          const std::vector<std::wstring>& flyingShipTypeTokens)
+                          const std::vector<std::wstring>& flyingShipTypeTokens,
+                          AppConfig* appConfig)
 {
   DebugLog(L"Report::parseRegions() - begin");
   (void)flyingShipTypeTokens;
@@ -1048,6 +1050,10 @@ void Report::parseRegions(RegionRepository& regionRepository,
         const int yCoord = std::stoi(match[3].str());
         const int zCoord = parseZCoordinate(match[4].matched ? match[4].str() : L"");
         const std::wstring regionType = match[1].str();
+        if (appConfig)
+        {
+          appConfig->registerRegionType(regionType);
+        }
         const std::wstring provinceName = match[5].str();
         const bool containsSettlement = match[6].matched && !match[6].str().empty();
         const std::wstring settlementName = containsSettlement ? match[6].str() : L"";
@@ -1504,6 +1510,10 @@ void Report::parseRegions(RegionRepository& regionRepository,
               const int exitX = std::stoi(exitMatch[3].str());
               const int exitY = std::stoi(exitMatch[4].str());
               const int exitZ = parseZCoordinate(exitMatch[5].matched ? exitMatch[5].str() : L"");
+              if (appConfig)
+              {
+                appConfig->registerRegionType(exitMatch[2].str());
+              }
 
               // Extract settlement information if present
               // exitMatch[7] = settlement name (optional)

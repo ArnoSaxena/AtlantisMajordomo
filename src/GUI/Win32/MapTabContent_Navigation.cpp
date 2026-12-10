@@ -192,6 +192,24 @@ void MapTabContent::selectUnitInMap(int unitNumber)
   focusUnit(unitNumber, context);
 }
 
+void MapTabContent::selectUnitInMap(const UnitSearchUtils::UnitSelectionTarget& target)
+{
+  if (!appData_)
+  {
+    return;
+  }
+
+  UnitSearchUtils::UnitSelectionContext context {};
+  if (!UnitSearchUtils::tryBuildUnitSelectionContext(*appData_, target, context))
+  {
+    const std::wstring message = UnitSearchUtils::buildUnitNotFoundMessage(target.unitNumber);
+    MessageBoxW(unitSearchEdit_, message.c_str(), L"Unit Not Found", MB_OK | MB_ICONWARNING);
+    return;
+  }
+
+  focusUnit(target.isNewUnit ? -target.unitNumber : target.unitNumber, context);
+}
+
 void MapTabContent::focusUnit(int unitNumber, const UnitSearchUtils::UnitSelectionContext& context)
 {
   selectedZ_ = context.zCoordinate;

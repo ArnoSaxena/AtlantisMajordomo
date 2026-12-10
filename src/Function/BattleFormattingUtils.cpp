@@ -23,6 +23,8 @@
 #include "Function/BattleFormattingUtils.hpp"
 
 #include "Data/Battle.hpp"
+#include "Data/BattleRepository.hpp"
+#include "Data/ReportRepository.hpp"
 #include "Function/MapUtils.hpp"
 
 #include <sstream>
@@ -78,6 +80,22 @@ std::wstring formatSpoils(const Battle& battle)
 
 namespace BattleFormattingUtils
 {
+
+UnitBattleIndicators getUnitBattleIndicatorsForLatestReport(
+  const ReportRepository& reports, const BattleRepository& battles, int unitNumber)
+{
+  int month = 0;
+  int year = 0;
+  if (!reports.getLatestPeriod(month, year) || month < 1 || month > 12 || year <= 0)
+  {
+    return {};
+  }
+
+  return {
+    battles.isParticipantInAnyBattleForPeriod(unitNumber, month, year) ? L"x" : L"",
+    battles.isUnitDamagedInAnyBattleForPeriod(unitNumber, month, year) ? L"x" : L""
+  };
+}
 
 std::wstring formatPeriod(int month, int year)
 {

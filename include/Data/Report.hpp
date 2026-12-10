@@ -30,6 +30,7 @@
 #include <vector>
 
 class Faction;
+class AppConfig;
 class FactionRepository;
 class BattleRepository;
 class EventRepository;
@@ -160,7 +161,8 @@ public:
                     ItemRepository& itemRepository,
                     FactionRepository& factionRepository,
                     int shipStructureIdThreshold,
-                    const std::vector<std::wstring>& flyingShipTypeTokens);
+                    const std::vector<std::wstring>& flyingShipTypeTokens,
+                    AppConfig* appConfig = nullptr);
   // Parses the header following the faction name, respecting visibility.
   static UnitFlags parseUnitFlags(const std::wstring& remainder, bool onGuard, bool ownUnit = true);
   void parseBattles(BattleRepository& battleRepository,

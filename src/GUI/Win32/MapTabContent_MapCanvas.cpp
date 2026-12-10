@@ -806,16 +806,7 @@ void MapTabContent::recalculateVisibleMap()
     return;
   }
 
-  for (const Region* region : zRegions)
-  {
-    const auto wrap = MapUtils::findHorizontalWrap(
-      region->getXCoordinate(), region->getYCoordinate(), region->getRegionReport());
-    if (wrap && minX >= wrap->minX && maxX <= wrap->maxX)
-    {
-      horizontalWrap_ = wrap;
-      break;
-    }
-  }
+  horizontalWrap_ = MapUtils::findHorizontalWrap(zRegions);
 
   const int leftPaddingColumns = 3;
   const int rightPaddingColumns = 3;
@@ -1022,20 +1013,17 @@ void MapTabContent::paintMap(HDC hdc) const
 
 void MapTabContent::drawMovePath(HDC memoryDc) const
 {
-  if (movePathCoordinates_.size() < 2)
+  if (!hasMapBounds_ || movePathCoordinates_.size() < 2)
   {
     return;
   }
 
   const COLORREF defaultColor = movePathIsSail_ ? RGB(173, 216, 230) : RGB(144, 238, 144);
-  const COLORREF arrowColor = movePathHasNegativeCapacity_ ? RGB(255, 0, 0) : defaultColor;
   const COLORREF borderColor = RGB(0, 0, 0);
-  HPEN arrowPen = CreatePen(PS_SOLID, 4, arrowColor);
   HPEN arrowBorderPen = CreatePen(PS_SOLID, 8, borderColor);
   HPEN arrowTipBorderPen = CreatePen(PS_SOLID, 2, borderColor);
-  HBRUSH arrowBrush = CreateSolidBrush(arrowColor);
 
-  const auto drawSegment = [&](POINT startCenter, POINT endCenter)
+  const auto drawSegment = [&](POINT startCenter, POINT endCenter, HPEN arrowPen, HBRUSH arrowBrush)
   {
     startCenter.x -= scrollX_;
     startCenter.y -= scrollY_;
@@ -1098,25 +1086,34 @@ void MapTabContent::drawMovePath(HDC memoryDc) const
     }
   };
 
-  std::vector<MapUtils::MapVisualCoordinate> coordinates;
-  coordinates.reserve(visibleRegions_.size());
-  for (const auto& visual : visibleRegions_)
+  const auto coordinates = MapUtils::buildMovePathVisualCoordinates(
+    movePathCoordinates_, mapMinX_, mapMaxX_, mapLeftPaddingColumns_, mapRightPaddingColumns_, horizontalWrap_);
+  const int hexWidth = resolveScaledMapHexWidth();
+  const int hexHeight = (std::max)(14, static_cast<int>(std::lround(hexWidth * std::sqrt(3.0) / 2.0)));
+  const int columnStep = (std::max)(10, static_cast<int>(std::lround(hexWidth * 0.75)));
+  const auto centerFor = [&](const MapUtils::MapVisualCoordinate& coordinate) -> POINT
   {
-    coordinates.push_back({ visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.displayX });
-  }
+    return { kMargin + (coordinate.displayX - mapMinX_ + mapLeftPaddingColumns_) * columnStep + hexWidth / 2,
+             kMargin + static_cast<int>(std::lround((coordinate.regionY - mapMinY_) / 2.0 * hexHeight)) + hexHeight / 2 };
+  };
   for (std::size_t index = 0; index + 1 < movePathCoordinates_.size(); ++index)
   {
+    const auto state = movePathStepStates_.at(index);
+    const COLORREF arrowColor = state == MapUtils::MoveStepState::Unreachable ? RGB(255, 0, 0)
+      : state == MapUtils::MoveStepState::Unknown ? RGB(128, 128, 128) : defaultColor;
+    HPEN arrowPen = CreatePen(PS_SOLID, 4, arrowColor);
+    HBRUSH arrowBrush = CreateSolidBrush(arrowColor);
     for (const auto& segment : MapUtils::findMovePathVisualSegments(
            coordinates, movePathCoordinates_[index], movePathCoordinates_[index + 1], horizontalWrap_))
     {
-      drawSegment(visibleRegions_[segment.first].center, visibleRegions_[segment.second].center);
+      drawSegment(centerFor(coordinates[segment.first]), centerFor(coordinates[segment.second]), arrowPen, arrowBrush);
     }
+    DeleteObject(arrowPen);
+    DeleteObject(arrowBrush);
   }
 
-  DeleteObject(arrowPen);
   DeleteObject(arrowBorderPen);
   DeleteObject(arrowTipBorderPen);
-  DeleteObject(arrowBrush);
 }
 
 void MapTabContent::drawSelectedRegionBorder(HDC memoryDc) const
@@ -1174,57 +1171,61 @@ void MapTabContent::drawStructureMarkers(HDC memoryDc) const
       continue;
     }
 
-    const auto structures = appData_->structureRepository().findByCoordinates(
-      visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.region->getZCoordinate());
-    bool hasRegionMarker = false;
-    bool hasShip = false;
-    bool hasFlyingShip = false;
-    for (const Structure* structure : structures)
+    const int regionX = visual.region->getXCoordinate();
+    const int regionY = visual.region->getYCoordinate();
+    const int regionZ = visual.region->getZCoordinate();
+    const auto structures = appData_->structureRepository().findByCoordinates(regionX, regionY, regionZ);
+    const MapUtils::RegionMapMarkerData markerData = MapUtils::resolveRegionMapMarkerData(
+      regionX,
+      regionY,
+      regionZ,
+      visual.polygon,
+      visual.center,
+      structures,
+      appData_->structInfoRepository(),
+      appData_->unitRepository(),
+      appData_->getShipStructureIdThreshold(),
+      hasLatestPeriod,
+      latestMonth,
+      latestYear,
+      appData_->factionRepository().getMainFaction(),
+      appConfig_->getCreatureFactionNumber());
+
+    if (markerData.unitMarkerType != MapUtils::RegionUnitMarkerType::None)
     {
-      if (!structure)
-      {
-        continue;
-      }
-      const bool isRoad = !MapUtils::extractRoadDirectionFromStructure(*structure).empty();
-      const StructInfo* info = appData_->structInfoRepository().findByType(structure->getStructureType());
-      const bool isShip = (info != nullptr && info->isShip()) ||
-                          structure->getStructureId() > appData_->getShipStructureIdThreshold();
-      if (isShip && hasLatestPeriod &&
-          (structure->getMonth() != latestMonth || structure->getYear() != latestYear))
-      {
-        continue;
-      }
-      hasShip = hasShip || isShip;
-      hasFlyingShip = hasFlyingShip || (isShip && structure->isFlying());
-      hasRegionMarker = hasRegionMarker || (!isRoad && !isShip);
+      const int markerX = static_cast<int>(markerData.unitPosition.x) - scrollX_;
+      const int markerY = static_cast<int>(markerData.unitPosition.y) - scrollY_;
+      constexpr int markerRadius = 2;
+      const COLORREF factionMarkerColor =
+        markerData.unitMarkerType == MapUtils::RegionUnitMarkerType::HostileFaction
+          ? RGB(255, 0, 0)
+          : markerData.unitMarkerType == MapUtils::RegionUnitMarkerType::FriendlyFaction
+            ? RGB(0, 255, 0)
+            : RGB(128, 128, 128);
+      HBRUSH brush = CreateSolidBrush(factionMarkerColor);
+      HGDIOBJ oldPen = SelectObject(memoryDc, GetStockObject(NULL_PEN));
+      HGDIOBJ oldBrush = SelectObject(memoryDc, brush);
+      Ellipse(memoryDc, markerX - markerRadius, markerY - markerRadius,
+              markerX + markerRadius + 1, markerY + markerRadius + 1);
+      SelectObject(memoryDc, oldBrush);
+      SelectObject(memoryDc, oldPen);
+      DeleteObject(brush);
     }
-    if (!hasRegionMarker && !hasShip)
+
+    if (!markerData.hasStructureMarker && !markerData.hasShip)
     {
       continue;
     }
 
-    const bool hasCaravanserai = !appData_->structureRepository().findByCoordinatesAndType(
-      visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.region->getZCoordinate(),
-      L"caravanserai").empty();
-    const bool hasShaft = !appData_->structureRepository().findByCoordinatesAndType(
-      visual.region->getXCoordinate(), visual.region->getYCoordinate(), visual.region->getZCoordinate(),
-      L"shaft").empty();
-
-    const POINT north = MapUtils::getRoadEndpointForDirection(visual.polygon, L"N");
-    const POINT northWest = MapUtils::getRoadEndpointForDirection(visual.polygon, L"NW");
-    const POINT south = MapUtils::getRoadEndpointForDirection(visual.polygon, L"S");
-    const POINT southWest = MapUtils::getRoadEndpointForDirection(visual.polygon, L"SW");
-    const POINT topMidpoint { (north.x + northWest.x) / 2, (north.y + northWest.y) / 2 };
-    const POINT bottomMidpoint { (south.x + southWest.x) / 2, (south.y + southWest.y) / 2 };
-    const int markerX = topMidpoint.x + (visual.center.x - topMidpoint.x) / 4 - scrollX_;
-    const int markerY = topMidpoint.y + (visual.center.y - topMidpoint.y) / 4 - scrollY_;
-    const int shipX = bottomMidpoint.x + (visual.center.x - bottomMidpoint.x) / 4 - scrollX_;
-    const int shipY = bottomMidpoint.y + (visual.center.y - bottomMidpoint.y) / 4 - scrollY_;
+    const int markerX = static_cast<int>(markerData.structurePosition.x) - scrollX_;
+    const int markerY = static_cast<int>(markerData.structurePosition.y) - scrollY_;
+    const int shipX = static_cast<int>(markerData.shipPosition.x) - scrollX_;
+    const int shipY = static_cast<int>(markerData.shipPosition.y) - scrollY_;
     constexpr int markerRadius = 2;
 
-    if (hasRegionMarker)
+    if (markerData.hasStructureMarker)
     {
-      HBRUSH brush = CreateSolidBrush(hasCaravanserai ? caravanseraiColor : defaultMarkerColor);
+      HBRUSH brush = CreateSolidBrush(markerData.hasCaravanserai ? caravanseraiColor : defaultMarkerColor);
       HGDIOBJ oldPen = SelectObject(memoryDc, GetStockObject(NULL_PEN));
       HGDIOBJ oldBrush = SelectObject(memoryDc, brush);
       Ellipse(memoryDc, markerX - markerRadius, markerY - markerRadius,
@@ -1233,7 +1234,7 @@ void MapTabContent::drawStructureMarkers(HDC memoryDc) const
       SelectObject(memoryDc, oldPen);
       DeleteObject(brush);
 
-      if (hasShaft)
+      if (markerData.hasShaft)
       {
         HPEN shaftPen = CreatePen(PS_SOLID, 1, RGB(50, 50, 50));
         oldPen = SelectObject(memoryDc, shaftPen);
@@ -1246,10 +1247,10 @@ void MapTabContent::drawStructureMarkers(HDC memoryDc) const
       }
     }
 
-    if (hasShip)
+    if (markerData.hasShip)
     {
       HBRUSH brush = CreateSolidBrush(shipColor);
-      HPEN shipPen = hasFlyingShip ? CreatePen(PS_SOLID, 1, RGB(0, 0, 0)) : nullptr;
+      HPEN shipPen = markerData.hasFlyingShip ? CreatePen(PS_SOLID, 1, RGB(0, 0, 0)) : nullptr;
       HGDIOBJ penObject = shipPen ? static_cast<HGDIOBJ>(shipPen) : GetStockObject(NULL_PEN);
       HGDIOBJ oldPen = SelectObject(memoryDc, penObject);
       HGDIOBJ oldBrush = SelectObject(memoryDc, brush);
