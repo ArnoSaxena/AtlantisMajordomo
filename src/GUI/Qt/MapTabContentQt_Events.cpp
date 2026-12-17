@@ -464,6 +464,8 @@ void MapTabContentQt::onOrdersEditorContextMenuRequested(const QPoint& pos)
     menu->addSeparator();
     QAction* formNewUnitAction = menu->addAction("Form New Unit");
     QAction* giveAction = menu->addAction("Give...");
+    QAction* giveAllItemsAction = menu->addAction("Give all items...");
+    giveAllItemsAction->setEnabled(!ordersEditor_->isReadOnly() && !selectedUnitIsNew_);
 
     QAction* selected = menu->exec(ordersEditor_->mapToGlobal(pos));
     if (selected == formNewUnitAction && appData_)
@@ -503,6 +505,10 @@ void MapTabContentQt::onOrdersEditorContextMenuRequested(const QPoint& pos)
     else if (selected == giveAction && appData_)
     {
         showGiveToUnitDialog();
+    }
+    else if (selected == giveAllItemsAction && appData_)
+    {
+        showGiveAllItemsDialog();
     }
 
     delete menu;

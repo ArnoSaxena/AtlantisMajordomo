@@ -20,6 +20,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "Data/AppData.hpp"
+#include "Data/UnitNew.hpp"
 #include "Function/OrderItemTokenUtils.hpp"
 
 #include <cstddef>
@@ -35,6 +36,27 @@ namespace
 template<typename Repository>
 class EmptyRepositoryMock : public Repository
 {
+};
+
+class UnitNewMock : public UnitNew
+{
+public:
+  UnitNewMock(int number, int x, int y, int z)
+    : UnitNew(0, L"", 0, 0, 0, 0, {}, {}, 0, 0, 0, 0, 0, {}, 0, 0, 0),
+      number_(number), x_(x), y_(y), z_(z)
+  {
+  }
+
+  int getUnitNumber() const override { return number_; }
+  int getXCoordinate() const override { return x_; }
+  int getYCoordinate() const override { return y_; }
+  int getZCoordinate() const override { return z_; }
+
+private:
+  int number_;
+  int x_;
+  int y_;
+  int z_;
 };
 
 class ItemRepositoryMock : public ItemRepository
@@ -82,8 +104,14 @@ class OrderRepositoryMock : public OrderRepository
 public:
   void addOrder(int unitNumber, bool isNewUnit, std::wstring orderText)
   {
+    addOrderAtCoordinates(unitNumber, isNewUnit, std::move(orderText), 0, 0, 0);
+  }
+
+  void addOrderAtCoordinates(int unitNumber, bool isNewUnit, std::wstring orderText,
+                            int x, int y, int z)
+  {
     orders[{ unitNumber, isNewUnit }].emplace_back(
-      unitNumber, isNewUnit, L"", 0, 0, 0, std::move(orderText));
+      unitNumber, isNewUnit, L"", x, y, z, std::move(orderText));
   }
 
   const std::vector<Order>* getOrdersForUnit(int unitNumber, bool isNewUnit) const override
@@ -244,7 +272,7 @@ TEST_CASE_METHOD(OrderItemTokenUtilsFixture, "OrderItemTokenUtils collects item 
   orders.addOrder(42, false, L"DISTRIBUTE 2 10 IRON");
 
   const std::set<std::wstring> touchedTokens =
-    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, 42, false);
+    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, 42);
   const std::set<std::wstring> expectedTokens{ L"IRON", L"SILV" };
 
   CHECK(touchedTokens == expectedTokens);
@@ -253,7 +281,7 @@ TEST_CASE_METHOD(OrderItemTokenUtilsFixture, "OrderItemTokenUtils collects item 
 TEST_CASE_METHOD(OrderItemTokenUtilsFixture, "OrderItemTokenUtils returns no item tokens when a unit has no orders", "[OrderItemTokenUtils]")
 {
   const std::set<std::wstring> touchedTokens =
-    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, 42, false);
+    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, 42);
 
   CHECK(touchedTokens.empty());
 }
@@ -267,7 +295,7 @@ TEST_CASE_METHOD(OrderItemTokenUtilsFixture, "OrderItemTokenUtils ignores unsupp
   orders.addOrder(42, false, L"PRODUCE \"unterminated");
 
   const std::set<std::wstring> touchedTokens =
-    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, 42, false);
+    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, 42);
 
   CHECK(touchedTokens.empty());
 }
@@ -280,12 +308,52 @@ TEST_CASE_METHOD(OrderItemTokenUtilsFixture, "OrderItemTokenUtils collects order
   orders.addOrder(42, true, L"PRODUCE IRON");
 
   const std::set<std::wstring> regularTokens =
-    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, 42, false);
+    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, 42);
+  const UnitNewMock unitNew(42, 0, 0, 0);
   const std::set<std::wstring> newUnitTokens =
-    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, 42, true);
+    OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, unitNew);
 
   const std::set<std::wstring> expectedRegularTokens{ L"SILV" };
   const std::set<std::wstring> expectedNewUnitTokens{ L"IRON" };
   CHECK(regularTokens == expectedRegularTokens);
   CHECK(newUnitTokens == expectedNewUnitTokens);
+}
+
+TEST_CASE_METHOD(OrderItemTokenUtilsFixture, "OrderItemTokenUtils keeps FORM purchases separate across x coordinates", "[OrderItemTokenUtils]")
+{
+  items.addItem(L"LIZA", L"Lizardman", L"Lizardmen");
+  items.addItem(L"HUMA", L"Human", L"Humans");
+  orders.addOrderAtCoordinates(1, true, L"BUY 5 LIZA", 10, 20, 1);
+  orders.addOrderAtCoordinates(1, true, L"BUY 9 HUMA", 12, 20, 1);
+  const UnitNewMock unitNew(1, 10, 20, 1);
+
+  const auto tokens = OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, unitNew);
+
+  CHECK(tokens == std::set<std::wstring>{ L"LIZA" });
+}
+
+TEST_CASE_METHOD(OrderItemTokenUtilsFixture, "OrderItemTokenUtils keeps FORM purchases separate across y coordinates", "[OrderItemTokenUtils]")
+{
+  items.addItem(L"LIZA", L"Lizardman", L"Lizardmen");
+  items.addItem(L"HUMA", L"Human", L"Humans");
+  orders.addOrderAtCoordinates(1, true, L"BUY 5 LIZA", 10, 20, 1);
+  orders.addOrderAtCoordinates(1, true, L"BUY 9 HUMA", 10, 22, 1);
+  const UnitNewMock unitNew(1, 10, 20, 1);
+
+  const auto tokens = OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, unitNew);
+
+  CHECK(tokens == std::set<std::wstring>{ L"LIZA" });
+}
+
+TEST_CASE_METHOD(OrderItemTokenUtilsFixture, "OrderItemTokenUtils keeps FORM purchases separate across map levels", "[OrderItemTokenUtils]")
+{
+  items.addItem(L"LIZA", L"Lizardman", L"Lizardmen");
+  items.addItem(L"HUMA", L"Human", L"Humans");
+  orders.addOrderAtCoordinates(1, true, L"BUY 5 LIZA", 10, 20, 1);
+  orders.addOrderAtCoordinates(1, true, L"BUY 9 HUMA", 10, 20, 2);
+  const UnitNewMock unitNew(1, 10, 20, 1);
+
+  const auto tokens = OrderItemTokenUtils::collectTouchedItemTokensForUnit(appData, unitNew);
+
+  CHECK(tokens == std::set<std::wstring>{ L"LIZA" });
 }

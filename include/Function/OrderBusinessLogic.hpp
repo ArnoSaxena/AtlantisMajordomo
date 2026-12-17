@@ -29,11 +29,15 @@
 #include <map>
 
 class AppData;
+class Unit;
 class UnitNewRepository;
 class UnitRepository;
 
 namespace OrderBusinessLogic
 {
+// Transport eligibility requires QUAM level 1+ and ownership of a caravanserai.
+bool isQualifiedQuartermaster(const AppData& appData, int unitNumber);
+
 struct DeclaredAttitudeChange
 {
 	int targetFactionNumber { 0 };
@@ -46,6 +50,22 @@ struct CommandUnitResolution
 	int commandUnitNumber { 0 };
 	bool usedFallback { false };
 };
+
+struct FactionTypeOrderState
+{
+	std::map<std::wstring, int> values;
+	std::wstring order;
+	std::wstring error;
+};
+
+bool parseFactionTypeOrder(const std::wstring& order, std::map<std::wstring, int>& values);
+std::wstring buildFactionTypeOrder(const std::map<std::wstring, int>& values);
+FactionTypeOrderState getFactionTypeOrderState(const UnitRepository& units, const Faction& faction);
+// An empty order resets the allocation. Nonempty orders are placed before any FORM blocks.
+// Throws for an unavailable command unit, without modifying orders.
+std::vector<int> rewriteFactionTypeOrder(UnitRepository& units, const Faction& faction,
+                                         const std::wstring& order);
+void setFactionTypeOrder(AppData& appData, const Faction& faction, const std::wstring& order);
 
 // Updates DECLARE DEFAULT orders: removes all such orders from all units, and adds the correct one to the command unit if needed.
 // Returns true if any changes were made.
@@ -98,6 +118,16 @@ std::wstring buildGiveCommand(AppData& appData,
 							  int targetUnitNumber,
 							  bool isNewRef,
 							  const std::wstring& itemToken);
+
+struct GiveAllItemsResult
+{
+	std::vector<std::wstring> orders;
+	std::wstring error;
+};
+
+// Generates GIVE orders from reported inventory, or an error without any orders.
+GiveAllItemsResult buildGiveAllItemsCommands(const Unit& origin, const Unit* target,
+                                             const std::vector<std::wstring>& existingOrders);
 }
 
 namespace FactionAttitudeUtils

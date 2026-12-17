@@ -45,6 +45,7 @@
 #include "Data/UnitRepository.hpp"
 #include "DebugLog.hpp"
 #include "Function/MonthUtils.hpp"
+#include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 
 namespace
@@ -289,6 +290,46 @@ const std::wstring& Report::getFactionName() const
   return factionName_;
 }
 
+const std::map<std::wstring, int>& Report::getFactionTypes() const
+{
+  return factionTypes_;
+}
+
+bool Report::tryParseFactionTypes(const std::wstring& suffix, std::map<std::wstring, int>& types)
+{
+  types.clear();
+  const std::wstring text = StringUtils::trimWhitespace(suffix);
+  if (text.size() < 3 || text.front() != L'(' || text.back() != L')')
+  {
+    return false;
+  }
+
+  static const std::wregex entryPattern(LR"(^\s*(\S(?:.*\S)?)\s+(\d+)\s*$)");
+  const std::wstring entries = text.substr(1, text.size() - 2);
+  std::map<std::wstring, int> parsed;
+  std::size_t start = 0;
+  while (start <= entries.size())
+  {
+    const std::size_t comma = entries.find(L',', start);
+    const std::wstring entry = entries.substr(start, comma == std::wstring::npos ? comma : comma - start);
+    std::wsmatch match;
+    int value = 0;
+    if (!std::regex_match(entry, match, entryPattern) ||
+        !OrderParsingUtils::tryParseIntStrict(match[2].str(), value) ||
+        !parsed.emplace(match[1].str(), value).second)
+    {
+      return false;
+    }
+    if (comma == std::wstring::npos)
+    {
+      break;
+    }
+    start = comma + 1;
+  }
+  types = std::move(parsed);
+  return true;
+}
+
 Faction* Report::getFaction() const
 {
   return faction_;
@@ -464,6 +505,7 @@ void Report::clear()
   year_ = 0;
   factionNumber_ = 0;
   factionName_.clear();
+  factionTypes_.clear();
   faction_ = nullptr;
   factionTaxedOrTradedRegionsCurrent_ = 0;
   factionTaxedOrTradedRegionsMax_ = 0;
@@ -586,6 +628,11 @@ void Report::parseAtlantisHeader()
 
     factionNumber_ = factionNum;
     factionName_   = name;
+    const std::wstring typeSuffix = StringUtils::trimWhitespace(factionLine.substr(firstClose + 1));
+    if (!typeSuffix.empty() && !tryParseFactionTypes(typeSuffix, factionTypes_))
+    {
+      DebugLog(L"Report::parseAtlantisHeader() - invalid faction types: " + typeSuffix);
+    }
     month_         = parsedMonth;
     year_          = std::stoi(yearStr);
     break;
@@ -3180,13 +3227,14 @@ void Report::parseStructures(StructInfoRepository& structInfoRepository, ItemRep
   }
 
   // Some ship structure types are not listed in Object reports at all.
-  // Mirror all ship-capable items from the Item repository into StructInfoRepository,
+  // Mirror items with ship-specific properties into StructInfoRepository,
   // so ship structures like "Cog" or "Longship" still have metadata available.
   for (std::size_t itemIndex = 0; itemIndex < itemRepository.size(); ++itemIndex)
   {
     const Item& item = itemRepository.at(itemIndex);
     const int shipCapacity = std::max(item.getSwimCapacity(), item.getFlyCapacity());
-    if (shipCapacity <= 0)
+    if (shipCapacity <= 0 || item.isMan() || item.isMount() ||
+        (item.getShipSpeedHexesPerMonth() <= 0 && item.getShipSailingSkillRequired() <= 0))
     {
       continue;
     }

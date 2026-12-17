@@ -170,6 +170,11 @@ const std::map<int, Faction::Attitude>& Faction::getDeclaredAttitudes() const
   return declaredAttitudes_;
 }
 
+const std::map<std::wstring, int>& Faction::getFactionTypes() const
+{
+  return factionTypes_;
+}
+
 void Faction::setName(std::wstring name)
 {
   name_ = std::move(name);
@@ -268,4 +273,9 @@ void Faction::removeDeclaredAttitude(int factionNumber)
 void Faction::clearDeclaredAttitudes()
 {
   declaredAttitudes_.clear();
+}
+
+void Faction::setFactionTypes(std::map<std::wstring, int> types)
+{
+  factionTypes_ = std::move(types);
 }

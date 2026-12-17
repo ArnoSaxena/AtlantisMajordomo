@@ -30,7 +30,7 @@
 
 namespace OrdersEditorUtils
 {
-UINT showOrdersEditorMenu(HWND ownerHwnd, LPARAM lp)
+UINT showOrdersEditorMenu(HWND ownerHwnd, LPARAM lp, bool canGiveAllItems)
 {
   HMENU menu = CreatePopupMenu();
   if (!menu)
@@ -49,6 +49,8 @@ UINT showOrdersEditorMenu(HWND ownerHwnd, LPARAM lp)
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kOrdersFormNewUnitCmd, L"Form new unit");
   AppendMenuW(menu, MF_STRING, kOrdersGiveCmd, L"Give...");
+  AppendMenuW(menu, MF_STRING | (canGiveAllItems ? MF_ENABLED : MF_GRAYED),
+              kOrdersGiveAllItemsCmd, L"Give all items...");
 
   POINT pt;
   if (lp == -1)

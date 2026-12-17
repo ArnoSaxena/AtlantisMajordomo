@@ -321,6 +321,7 @@ private:
     void appendOrderLineToOrdersEditor(const std::wstring& orderLine);
     void saveOrdersToSelectedUnit();
     void showGiveToUnitDialog();
+    void showGiveAllItemsDialog();
     bool canEditOrdersForUnit(const Unit* unit) const;
     void setOrdersEditingEnabled(bool enabled);
 

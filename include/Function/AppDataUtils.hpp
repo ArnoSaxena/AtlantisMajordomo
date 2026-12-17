@@ -28,6 +28,7 @@
 
 class AppConfig;
 class AppData;
+class Event;
 
 namespace AppDataUtils
 {
@@ -60,4 +61,7 @@ std::vector<int> getWarningUnitNumbersForLatestPeriod(const AppData& appData);
 // Returns every warning belonging to a unit/new-unit in the latest report
 // period as warning rows, retaining the identity and coordinates of new units.
 std::vector<WarningRow> getWarningsForLatestPeriod(const AppData& appData);
+
+// Returns only this unit's errors from the latest report turn; history is retained.
+std::vector<const Event*> getUnitErrorsForLatestPeriod(const AppData& appData, int unitNumber);
 }

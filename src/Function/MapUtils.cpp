@@ -28,6 +28,7 @@
 
 #include "Data/Faction.hpp"
 #include "Data/AppData.hpp"
+#include "Data/RegionRepository.hpp"
 #include "Data/StructInfo.hpp"
 #include "Data/StructInfoRepository.hpp"
 #include "Data/Structure.hpp"
@@ -587,6 +588,34 @@ std::optional<HorizontalWrap> findHorizontalWrap(const std::vector<const Region*
       return wrap;
   }
   return std::nullopt;
+}
+
+std::optional<HorizontalWrap> findHorizontalWrap(const RegionRepository& regions, int z)
+{
+  std::vector<const Region*> regionsOnLevel;
+  for (std::size_t index = 0; index < regions.size(); ++index)
+  {
+    const Region& region = regions.at(index);
+    if (region.getZCoordinate() == z)
+    {
+      regionsOnLevel.push_back(&region);
+    }
+  }
+  return findHorizontalWrap(regionsOnLevel);
+}
+
+long long hexDistance(int x1, int y1, int x2, int y2,
+                      const std::optional<HorizontalWrap>& wrap)
+{
+  long long dx = std::abs(static_cast<long long>(x1) - x2);
+  const long long dy = std::abs(static_cast<long long>(y1) - y2);
+  if (wrap && wrap->minX <= wrap->maxX)
+  {
+    const long long width = static_cast<long long>(wrap->maxX) - wrap->minX + 1;
+    dx %= width;
+    dx = (std::min)(dx, width - dx);
+  }
+  return dy <= dx ? dx : dx + (dy - dx) / 2;
 }
 
 std::vector<int> wrappedVisualColumns(int regionX, int mapMinX, int mapMaxX,

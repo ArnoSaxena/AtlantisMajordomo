@@ -301,6 +301,21 @@ bool AppConfig::load()
     DebugLog(L"AppConfig::load() - maintenancePerLeader: " + std::to_wstring(maintenancePerLeader_));
   }
 
+  bool hasMaxFactionTypePoints = false;
+  std::wstring configuredMaxFactionTypePoints;
+  if (JsonUtils::extractJsonFieldValue(content, L"maxFactionTypePoints", configuredMaxFactionTypePoints))
+  {
+    int parsedMaxFactionTypePoints = 0;
+    if (!OrderParsingUtils::tryParseIntStrict(
+          StringUtils::trimWhitespace(configuredMaxFactionTypePoints), parsedMaxFactionTypePoints))
+    {
+      throw std::invalid_argument("Config entry 'maxFactionTypePoints' must be a nonnegative integer.");
+    }
+    setMaxFactionTypePoints(parsedMaxFactionTypePoints);
+    hasMaxFactionTypePoints = true;
+    DebugLog(L"AppConfig::load() - maxFactionTypePoints: " + std::to_wstring(maxFactionTypePoints_));
+  }
+
   bool hasCreatureFactionNumber = false;
   std::wstring configuredCreatureFactionNumber;
   if (JsonUtils::extractJsonFieldValue(content, L"creatureFactionNumber", configuredCreatureFactionNumber))
@@ -516,7 +531,7 @@ bool AppConfig::load()
     DebugLog(L"AppConfig::load() - colours block NOT found in config");
   }
 
-  if (!hasMovementCosts || !hasColoursBlock || !hasRegionsBlock || !hasPeasantsBlock || !hasRoadEntry || !hasStructureMarkerEntry || !hasGuardedRegionBorderEntry || !hasMainFactionUnitTextEntry || !hasOtherFactionUnitTextEntry || !hasAlternateUnitRowBackgroundEntry || !hasMainWindowWidth || !hasMainWindowHeight || !hasMapHexWidth || !hasUiSizeMode || !hasExportOrdersFolder || !hasDataFilePath || !hasOnlyLeaderCanTeach || !hasLeaderMages || !hasTaxPerMan || !hasMaintenancePerMan || !hasMaintenancePerLeader || !hasCreatureFactionNumber || !hasFlyingShipsCsv || !hasFullMonthOrdersCsv || !hasMagicSkillTriggersCsv)
+  if (!hasMovementCosts || !hasColoursBlock || !hasRegionsBlock || !hasPeasantsBlock || !hasRoadEntry || !hasStructureMarkerEntry || !hasGuardedRegionBorderEntry || !hasMainFactionUnitTextEntry || !hasOtherFactionUnitTextEntry || !hasAlternateUnitRowBackgroundEntry || !hasMainWindowWidth || !hasMainWindowHeight || !hasMapHexWidth || !hasUiSizeMode || !hasExportOrdersFolder || !hasDataFilePath || !hasOnlyLeaderCanTeach || !hasLeaderMages || !hasTaxPerMan || !hasMaintenancePerMan || !hasMaintenancePerLeader || !hasMaxFactionTypePoints || !hasCreatureFactionNumber || !hasFlyingShipsCsv || !hasFullMonthOrdersCsv || !hasMagicSkillTriggersCsv)
   {
     DebugLog(L"AppConfig::load() - missing fields detected, re-saving config with defaults");
     if (!save())
@@ -555,6 +570,7 @@ bool AppConfig::save() const
   file << L"  \"taxPerMan\": " << taxPerMan_ << L",\n";
   file << L"  \"maintenancePerMan\": " << maintenancePerMan_ << L",\n";
   file << L"  \"maintenancePerLeader\": " << maintenancePerLeader_ << L",\n";
+  file << L"  \"maxFactionTypePoints\": " << maxFactionTypePoints_ << L",\n";
   file << L"  \"regionMovementCosts\": {\n";
   std::size_t movementCostIndex = 0;
   for (const auto& [terrain, cost] : regionMovementCosts_)
@@ -777,6 +793,20 @@ bool AppConfig::getLeaderMages() const
 int AppConfig::getTaxPerMan() const
 {
   return taxPerMan_;
+}
+
+int AppConfig::getMaxFactionTypePoints() const
+{
+  return maxFactionTypePoints_;
+}
+
+void AppConfig::setMaxFactionTypePoints(int maxFactionTypePoints)
+{
+  if (maxFactionTypePoints < 0)
+  {
+    throw std::invalid_argument("Config entry 'maxFactionTypePoints' must be a nonnegative integer.");
+  }
+  maxFactionTypePoints_ = maxFactionTypePoints;
 }
 
 void AppConfig::setTaxPerMan(int taxPerMan)
@@ -1116,6 +1146,7 @@ void AppConfig::applyDefaults()
   taxPerMan_ = 50;
   maintenancePerMan_ = 10;
   maintenancePerLeader_ = 50;
+  maxFactionTypePoints_ = 5;
   regionMovementCosts_ = {
     { L"ocean", 1 }, { L"plain", 1 }, { L"lake", 1 }, { L"desert", 1 },
     { L"forest", 2 }, { L"mountain", 2 }, { L"swamp", 2 }, { L"jungle", 2 },

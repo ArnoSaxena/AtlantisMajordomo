@@ -174,6 +174,10 @@ public:
     int getMaintenancePerLeader() const;
     void setMaintenancePerLeader(int maintenancePerLeader);
 
+    /** Maximum faction type points (default 5); negative values are invalid. */
+    int getMaxFactionTypePoints() const;
+    void setMaxFactionTypePoints(int maxFactionTypePoints);
+
     const std::map<std::wstring, int>& getRegionMovementCosts() const;
     int getRegionMovementCost(const std::wstring& regionType) const;
     void setRegionMovementCost(const std::wstring& regionType, int cost);
@@ -328,6 +332,7 @@ private:
     int taxPerMan_ { 50 };
     int maintenancePerMan_ { 10 };
     int maintenancePerLeader_ { 50 };
+    int maxFactionTypePoints_ { 5 };
     int creatureFactionNumber_ { 2 };
   std::wstring flyingShipsCsv_;
   std::wstring fullMonthOrdersCsv_;

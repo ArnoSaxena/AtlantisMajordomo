@@ -338,6 +338,10 @@ void SettingsDialog::layoutControls()
     {
       OffsetRect(&bounds, extraWidth, extraHeight);
     }
+    else if (control == maxFactionTypePointsLabel_ || control == maxFactionTypePointsEdit_)
+    {
+      OffsetRect(&bounds, 0, extraHeight);
+    }
     else if (bounds.top >= scale(248) + scale(34))
     {
       const int column = bounds.left >= scale(510) ? 2 : (bounds.left >= scale(265) ? 1 : 0);
@@ -508,6 +512,18 @@ bool SettingsDialog::applySettingsFromControls(HWND hwnd, bool closeOnSuccess)
     return false;
   }
 
+  wchar_t factionPointsBuffer[64] = {};
+  GetWindowTextW(maxFactionTypePointsEdit_, factionPointsBuffer, static_cast<int>(std::size(factionPointsBuffer)));
+  int maxFactionTypePoints = 0;
+  if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(factionPointsBuffer), maxFactionTypePoints)
+      || maxFactionTypePoints < 0)
+  {
+    MessageBoxW(hwnd, L"Max faction type points must be a nonnegative integer.",
+                L"Invalid Settings", MB_ICONERROR | MB_OK);
+    SetFocus(maxFactionTypePointsEdit_);
+    return false;
+  }
+
   //const std::wstring flyingShipsCsv = buildCsvFromList(flyingShipsList_);
   const std::wstring fullMonthOrdersCsv = buildCsvFromList(fullMonthOrdersList_);
   const std::wstring magicTriggersCsv = buildCsvFromList(magicTriggersList_);
@@ -621,6 +637,7 @@ bool SettingsDialog::applySettingsFromControls(HWND hwnd, bool closeOnSuccess)
     appConfig_->setCreatureFactionNumber(creatureFactionNumber);
     appConfig_->setMaintenancePerMan(maintenancePerMan);
     appConfig_->setMaintenancePerLeader(maintenancePerLeader);
+    appConfig_->setMaxFactionTypePoints(maxFactionTypePoints);
     for (const auto& [terrain, cost] : movementCosts)
     {
       appConfig_->setRegionMovementCost(terrain, cost);
@@ -1710,6 +1727,22 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
     ++terrainRow;
   }
 
+  maxFactionTypePointsLabel_ = CreateWindowExW(
+    0, L"STATIC", L"Max faction type points:", WS_CHILD | WS_VISIBLE,
+    sx(20), sx(516), sx(190), (std::max)(metrics.rowHeight, sx(20)),
+    hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
+  maxFactionTypePointsEdit_ = CreateWindowExW(
+    WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+    sx(220), sx(512), sx(70), (std::max)(metrics.buttonHeight, sx(24)),
+    hwnd_, reinterpret_cast<HMENU>(static_cast<intptr_t>(IDC_MAX_FACTION_TYPE_POINTS_EDIT)),
+    GetModuleHandleW(nullptr), nullptr);
+  if (!maxFactionTypePointsLabel_ || !maxFactionTypePointsEdit_)
+  {
+    MessageBoxW(hwnd_, L"Failed to create the max faction type points setting.", L"Settings", MB_ICONERROR | MB_OK);
+    DestroyWindow(hwnd_);
+    return -1;
+  }
+
   // ===== ACTION BUTTONS SECTION =====
   // Three buttons for settings dialog actions
   // All positioned at y=550, 90px wide, spaced 100px apart
@@ -1782,6 +1815,10 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
   if (maintenancePerLeaderEdit_)
   {
     SetWindowTextW(maintenancePerLeaderEdit_, std::to_wstring(appConfig_->getMaintenancePerLeader()).c_str());
+  }
+  if (maxFactionTypePointsEdit_)
+  {
+    SetWindowTextW(maxFactionTypePointsEdit_, std::to_wstring(appConfig_->getMaxFactionTypePoints()).c_str());
   }
   if (onlyLeaderCanTeachCheck_)
   {
@@ -1872,6 +1909,8 @@ int SettingsDialog::showDialog(HWND parentHwnd, AppData& appData, AppConfig& app
   creatureFactionNumberLabel_ = nullptr;
   maintenancePerManEdit_ = nullptr;
   maintenancePerLeaderEdit_ = nullptr;
+  maxFactionTypePointsLabel_ = nullptr;
+  maxFactionTypePointsEdit_ = nullptr;
   movementCostsTable_ = nullptr;
   dataFilePathEdit_ = nullptr;
   reportFolderPathEdit_ = nullptr;

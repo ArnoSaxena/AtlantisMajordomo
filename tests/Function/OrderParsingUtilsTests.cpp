@@ -402,6 +402,7 @@ TEST_CASE_METHOD(GiveParserFixture, "OrderParsingUtils TAKE accepts leading repe
 TEST_CASE_METHOD(TransportParserFixture, "OrderParsingUtils TRANSPORT parses unit quantity item")
 {
   REQUIRE(OrderParsingUtils::tryParseTransportOrder(L"TRANSPORT 2 20 SILV", parsed));
+  CHECK_FALSE(parsed.isDistribute);
   
   auto targetUnit = parsed.targetUnitNumber;
   auto mode = parsed.mode;
@@ -417,6 +418,7 @@ TEST_CASE_METHOD(TransportParserFixture, "OrderParsingUtils TRANSPORT parses uni
 TEST_CASE_METHOD(TransportParserFixture, "OrderParsingUtils DISTRIBUTE parses unit quantity item")
 {
   REQUIRE(OrderParsingUtils::tryParseTransportOrder(L"DISTRIBUTE 2 20 SILV", parsed));
+  CHECK(parsed.isDistribute);
   
   auto targetUnit = parsed.targetUnitNumber;
   auto mode = parsed.mode;

@@ -71,6 +71,7 @@ struct WarningGiveTakeOrder
 
 struct TransportOrder
 {
+  bool isDistribute { false };
   int targetUnitNumber { 0 };
   bool targetIsNewUnit { false };
   WarningGiveMode mode { WarningGiveMode::Quantity };
@@ -105,6 +106,8 @@ bool tryParseGiveTakeOrder(const std::wstring& orderLine, WarningGiveTakeOrder& 
 /**
  * TRANSPORT accepts unit quantity item, unit ALL item, or unit ALL item EXCEPT amount.
  * DISTRIBUTE retains the same grammar. A leading @ and NEW unit references are supported.
+ * The command kind is preserved: TRANSPORT requires a quartermaster destination;
+ * DISTRIBUTE requires a quartermaster source and a non-quartermaster destination.
  */
 bool tryParseTransportOrder(const std::wstring& orderLine, TransportOrder& parsedOrder);
 

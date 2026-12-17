@@ -25,8 +25,10 @@
 #include "Data/AppData.hpp"
 #include "Data/Faction.hpp"
 #include "Data/FactionRepository.hpp"
+#include "Data/Unit.hpp"
 #include "Function/FactionAttitudeUtils.hpp"
 #include "Function/OrderBusinessLogic.hpp"
+#include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 
 #include <QCheckBox>
@@ -43,11 +45,13 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStringList>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -84,6 +88,27 @@ FactionsTabContentQt::FactionsTabContentQt(AppData& appData, QWidget* parent)
     monthEdit_                  = new QLineEdit(this);
     yearEdit_                   = new QLineEdit(this);
     passwordEdit_               = new QLineEdit(this);
+    factionTypesTable_ = new QTableWidget(0, 2, this);
+    factionTypesTable_->setHorizontalHeaderLabels({"Type", "Value"});
+    factionTypesTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    factionTypesTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    factionTypesTable_->verticalHeader()->setVisible(false);
+    factionTypesTable_->setMinimumHeight(120);
+    factionTypesSaveButton_ = new QPushButton("Save", this);
+    factionTypesResetButton_ = new QPushButton("Reset", this);
+    factionTypesWarning_ = new QLabel(this);
+    factionTypesWarning_->setWordWrap(true);
+    auto* typesButtons = new QHBoxLayout;
+    typesButtons->addStretch();
+    typesButtons->addWidget(factionTypesSaveButton_);
+    typesButtons->addWidget(factionTypesResetButton_);
+    auto* typesLayout = new QVBoxLayout;
+    typesLayout->setContentsMargins(0, 0, 0, 0);
+    typesLayout->addWidget(factionTypesTable_);
+    typesLayout->addWidget(factionTypesWarning_);
+    typesLayout->addLayout(typesButtons);
+    auto* typesWidget = new QWidget(this);
+    typesWidget->setLayout(typesLayout);
     taxedTradedCurrentEdit_      = new QLineEdit(this);
     taxedTradedMaxEdit_          = new QLineEdit(this);
     quartermastersCurrentEdit_   = new QLineEdit(this);
@@ -104,6 +129,7 @@ FactionsTabContentQt::FactionsTabContentQt(AppData& appData, QWidget* parent)
     formLayout->addRow("Month:",                     monthEdit_);
     formLayout->addRow("Year:",                      yearEdit_);
     formLayout->addRow("Password:",                  passwordEdit_);
+    formLayout->addRow("Faction Types:",             typesWidget);
     formLayout->addRow("Taxed/Traded Regions Current:", taxedTradedCurrentEdit_);
     formLayout->addRow("Taxed/Traded Regions Max:",  taxedTradedMaxEdit_);
     formLayout->addRow("Quartermasters Current:",    quartermastersCurrentEdit_);
@@ -217,6 +243,10 @@ FactionsTabContentQt::FactionsTabContentQt(AppData& appData, QWidget* parent)
             this, &FactionsTabContentQt::onCommandUnitSaveClicked);
     connect(saveButton_, &QPushButton::clicked,
             this, &FactionsTabContentQt::onSaveClicked);
+    connect(factionTypesSaveButton_, &QPushButton::clicked, this, [this]() { saveFactionTypes(false); });
+    connect(factionTypesResetButton_, &QPushButton::clicked, this, [this]() { saveFactionTypes(true); });
+    connect(factionTypesTable_, &QTableWidget::cellChanged, this,
+            [this](int, int) { updateFactionTypeWarning(); });
 }
 
 // ---------------------------------------------------------------------------
@@ -338,6 +368,7 @@ void FactionsTabContentQt::onCommandUnitSaveClicked()
         originalDeclaredAttitudesText_);
 
     updateAttitudesList(faction);
+    updateFactionTypes(faction);
 }
 
 void FactionsTabContentQt::onSaveClicked()
@@ -435,6 +466,7 @@ void FactionsTabContentQt::loadFactionToFields(const Faction* faction)
     monthEdit_->setText(QString::number(faction->getMonth()));
     yearEdit_->setText(QString::number(faction->getYear()));
     passwordEdit_->setText(QString::fromStdWString(faction->getPassword()));
+    updateFactionTypes(faction);
 
     taxedTradedCurrentEdit_->setText(
         QString::number(faction->getTaxedOrTradedRegionsCurrent()));
@@ -689,6 +721,7 @@ void FactionsTabContentQt::clearFields()
     monthEdit_->clear();
     yearEdit_->clear();
     passwordEdit_->clear();
+    updateFactionTypes(nullptr);
     taxedTradedCurrentEdit_->clear();
     taxedTradedMaxEdit_->clear();
     quartermastersCurrentEdit_->clear();
@@ -773,4 +806,131 @@ void FactionsTabContentQt::saveSelectedFaction()
     }
 
     refresh();
+}
+
+void FactionsTabContentQt::updateFactionTypes(const Faction* faction)
+{
+    QSignalBlocker blocker(factionTypesTable_);
+    factionTypesTable_->setRowCount(0);
+    factionTypesWarning_->clear();
+    const bool editable = faction && faction->isMainFaction();
+    factionTypesSaveButton_->setEnabled(editable && !faction->getFactionTypes().empty());
+    factionTypesResetButton_->setEnabled(editable);
+    if (!faction)
+        return;
+
+    auto state = OrderBusinessLogic::getFactionTypeOrderState(appData_->unitRepository(), *faction);
+    if (editable && !state.order.empty())
+    {
+        try
+        {
+            OrderBusinessLogic::setFactionTypeOrder(*appData_, *faction, state.order);
+        }
+        catch (const std::exception& error)
+        {
+            factionTypesWarning_->setText(QString::fromUtf8(error.what()));
+        }
+    }
+    for (const auto& [name, value] : state.values)
+    {
+        const int row = factionTypesTable_->rowCount();
+        factionTypesTable_->insertRow(row);
+        auto* type = new QTableWidgetItem(QString::fromStdWString(name));
+        type->setFlags(type->flags() & ~Qt::ItemIsEditable);
+        factionTypesTable_->setItem(row, 0, type);
+        auto* points = new QTableWidgetItem(QString::number(value));
+        if (!editable)
+            points->setFlags(points->flags() & ~Qt::ItemIsEditable);
+        factionTypesTable_->setItem(row, 1, points);
+    }
+    if (factionTypesWarning_->text().isEmpty())
+    {
+        updateFactionTypeWarning();
+        if (!state.error.empty())
+            factionTypesWarning_->setText(QString::fromStdWString(state.error));
+    }
+}
+
+void FactionsTabContentQt::updateFactionTypeWarning()
+{
+    long long total = 0;
+    for (int row = 0; row < factionTypesTable_->rowCount(); ++row)
+    {
+        const auto* item = factionTypesTable_->item(row, 1);
+        int value = 0;
+        if (!item || !OrderParsingUtils::tryParseIntStrict(item->text().trimmed().toStdWString(), value)
+            || value < 0)
+        {
+            factionTypesWarning_->setText("Values must be nonnegative integers.");
+            return;
+        }
+        total += value;
+    }
+    const int maximum = appData_->appConfig().getMaxFactionTypePoints();
+    factionTypesWarning_->setText(total > maximum
+        ? QString("Warning: total %1 exceeds maximum %2.").arg(total).arg(maximum) : QString());
+}
+
+void FactionsTabContentQt::saveFactionTypes(bool reset)
+{
+    Faction* faction = appData_->factionRepository().findByNumber(selectedFactionNumber_);
+    if (!faction || !faction->isMainFaction())
+        return;
+    std::wstring order;
+    if (!reset)
+    {
+        std::map<std::wstring, int> values;
+        long long total = 0;
+        for (int row = 0; row < factionTypesTable_->rowCount(); ++row)
+        {
+            const auto* item = factionTypesTable_->item(row, 1);
+            int value = 0;
+            if (!item || !OrderParsingUtils::tryParseIntStrict(item->text().trimmed().toStdWString(), value)
+                || value < 0)
+            {
+                QMessageBox::warning(this, "Faction Types", "Values must be nonnegative integers.");
+                return;
+            }
+            values[factionTypesTable_->item(row, 0)->text().toStdWString()] = value;
+            total += value;
+        }
+        int commandNumber = 0;
+        if (!OrderParsingUtils::tryParseIntStrict(commandUnitEdit_->text().trimmed().toStdWString(), commandNumber)
+            || commandNumber <= 0)
+        {
+            QMessageBox::warning(this, "Faction Types", "Select an existing faction command unit.");
+            return;
+        }
+        const Unit* unit = appData_->unitRepository().findByNumber(commandNumber);
+        if (!unit || unit->getFactionNumber() != faction->getFactionNumber())
+        {
+            QMessageBox::warning(this, "Faction Types", "The command unit must belong to this faction.");
+            return;
+        }
+        if (total > appData_->appConfig().getMaxFactionTypePoints())
+            QMessageBox::warning(this, "Faction Types",
+                "The total exceeds Max faction type points. The order will still be saved.");
+        try
+        {
+            order = OrderBusinessLogic::buildFactionTypeOrder(values);
+        }
+        catch (const std::exception& error)
+        {
+            QMessageBox::warning(this, "Faction Types", QString::fromUtf8(error.what()));
+            return;
+        }
+        if (values == faction->getFactionTypes()
+            && OrderBusinessLogic::getFactionTypeOrderState(appData_->unitRepository(), *faction).order.empty())
+            order.clear();
+        faction->setCommandUnitNumber(commandNumber);
+    }
+    try
+    {
+        OrderBusinessLogic::setFactionTypeOrder(*appData_, *faction, order);
+        updateFactionTypes(faction);
+    }
+    catch (const std::exception& error)
+    {
+        QMessageBox::warning(this, "Faction Types", QString::fromUtf8(error.what()));
+    }
 }

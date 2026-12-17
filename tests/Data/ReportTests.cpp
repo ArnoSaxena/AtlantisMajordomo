@@ -5,11 +5,15 @@
  * it under the terms of the GNU General Public License, version 3 or later.
  */
 #include "Data/Report.hpp"
+#include "Data/ItemRepository.hpp"
+#include "Data/StructInfoRepository.hpp"
 #include "TestUtils.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -17,6 +21,168 @@ struct ReportFixture
 {
   Report report;
 };
+
+struct ShipMetadataItemMock : Item
+{
+  explicit ShipMetadataItemMock(const std::wstring& token)
+    : Item(token, token, 0, false, false, false, false, false, 0, 0, 0, 0, 0, false) {}
+
+  bool isMan() const override { return man; }
+  bool isMount() const override { return mount; }
+  int getSwimCapacity() const override { return swim; }
+  int getFlyCapacity() const override { return fly; }
+  int getShipSpeedHexesPerMonth() const override { return speed; }
+  int getShipSailingSkillRequired() const override { return sailing; }
+
+  bool man { false };
+  bool mount { false };
+  int swim { 0 };
+  int fly { 0 };
+  int speed { 0 };
+  int sailing { 0 };
+};
+
+struct ShipMetadataItemsMock : ItemRepository
+{
+  explicit ShipMetadataItemsMock(const Item& item) : item(item) {}
+  std::size_t size() const override { return 1; }
+  const Item& at(std::size_t) const override { return item; }
+  const Item& item;
+};
+
+struct ShipMetadataRepositoryMock : StructInfoRepository
+{
+  bool addOrUpdateByType(std::wstring type, int needs, int mages, bool ship, bool flying,
+                         std::wstring token) override
+  {
+    entries.emplace_back(std::move(type), needs, mages, ship, flying);
+    entries.back().setItemIdentifierToken(std::move(token));
+    return true;
+  }
+  std::vector<StructInfo> entries;
+};
+}
+
+TEST_CASE("Report does not infer a ship from swimming LIZA men", "[Report][Ships]")
+{
+  ShipMetadataItemMock lizardmen(L"LIZA");
+  lizardmen.man = true;
+  lizardmen.swim = 5;
+  ShipMetadataItemsMock items(lizardmen);
+  ShipMetadataRepositoryMock structures;
+  Report report;
+
+  report.parseStructures(structures, items);
+
+  CHECK(structures.entries.empty());
+}
+
+TEST_CASE("Report does not infer a ship from a flying mount", "[Report][Ships]")
+{
+  ShipMetadataItemMock mount(L"WING");
+  mount.mount = true;
+  mount.fly = 50;
+  ShipMetadataItemsMock items(mount);
+  ShipMetadataRepositoryMock structures;
+  Report report;
+
+  report.parseStructures(structures, items);
+
+  CHECK(structures.entries.empty());
+}
+
+TEST_CASE("Report requires ship-specific properties beyond movement capacity", "[Report][Ships]")
+{
+  ShipMetadataItemMock creature(L"FISH");
+  creature.swim = 50;
+  ShipMetadataItemsMock items(creature);
+  ShipMetadataRepositoryMock structures;
+  Report report;
+
+  report.parseStructures(structures, items);
+
+  CHECK(structures.entries.empty());
+}
+
+TEST_CASE("Report retains ship metadata for a sailing ship", "[Report][Ships]")
+{
+  ShipMetadataItemMock ship(L"BOAT");
+  ship.swim = 150;
+  ship.sailing = 1;
+  ShipMetadataItemsMock items(ship);
+  ShipMetadataRepositoryMock structures;
+  Report report;
+
+  report.parseStructures(structures, items);
+
+  REQUIRE(structures.entries.size() == 1);
+  const auto& metadata = structures.entries.front();
+  CHECK(metadata.isShip());
+  CHECK_FALSE(metadata.protoIsFlying());
+  CHECK(metadata.getItemIdentifierToken() == L"BOAT");
+}
+
+TEST_CASE("Report retains ship metadata for a flying ship", "[Report][Ships]")
+{
+  ShipMetadataItemMock ship(L"AIRS");
+  ship.fly = 800;
+  ship.speed = 4;
+  ShipMetadataItemsMock items(ship);
+  ShipMetadataRepositoryMock structures;
+  Report report;
+
+  report.parseStructures(structures, items);
+
+  REQUIRE(structures.entries.size() == 1);
+  const auto& metadata = structures.entries.front();
+  CHECK(metadata.isShip());
+  CHECK(metadata.protoIsFlying());
+  CHECK(metadata.getItemIdentifierToken() == L"AIRS");
+}
+
+TEST_CASE("Report parses Martial and Magic faction types", "[Report][FactionTypes]")
+{
+  std::map<std::wstring, int> types;
+  REQUIRE(Report::tryParseFactionTypes(L"(Martial 3, Magic 2)", types));
+  const std::map<std::wstring, int> expected {{L"Martial", 3}, {L"Magic", 2}};
+  CHECK(types == expected);
+}
+
+TEST_CASE("Report parses War, Trade and Magic faction types", "[Report][FactionTypes]")
+{
+  std::map<std::wstring, int> types;
+  REQUIRE(Report::tryParseFactionTypes(L"(War 1, Trade 1, Magic 1)", types));
+  const std::map<std::wstring, int> expected {{L"War", 1}, {L"Trade", 1}, {L"Magic", 1}};
+  CHECK(types == expected);
+}
+
+TEST_CASE("Report parses arbitrary faction type names and zero values", "[Report][FactionTypes]")
+{
+  std::map<std::wstring, int> types;
+  REQUIRE(Report::tryParseFactionTypes(L" ( Naval Power 0, Alchemy 12 ) ", types));
+  const std::map<std::wstring, int> expected {{L"Naval Power", 0}, {L"Alchemy", 12}};
+  CHECK(types == expected);
+}
+
+TEST_CASE("Report rejects malformed faction type lists without retaining partial values", "[Report][FactionTypes]")
+{
+  std::map<std::wstring, int> types;
+  CHECK_FALSE(Report::tryParseFactionTypes(L"(War 1, Magic nope)", types));
+  CHECK(types.empty());
+}
+
+TEST_CASE("Report rejects overflowing faction type values", "[Report][FactionTypes]")
+{
+  std::map<std::wstring, int> types;
+  CHECK_FALSE(Report::tryParseFactionTypes(L"(Magic 9999999999999999999999)", types));
+  CHECK(types.empty());
+}
+
+TEST_CASE("Report rejects duplicate faction type names", "[Report][FactionTypes]")
+{
+  std::map<std::wstring, int> types;
+  CHECK_FALSE(Report::tryParseFactionTypes(L"(Magic 1, Magic 2)", types));
+  CHECK(types.empty());
 }
 
 TEST_CASE_METHOD(ReportFixture, "Report starts empty", "[Report]")

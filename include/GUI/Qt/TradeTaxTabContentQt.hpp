@@ -59,6 +59,7 @@ private:
         Tax,
         Resources,
         Maintenance,
+        Trades,
     };
 
     void setMode(Mode mode);
@@ -68,6 +69,7 @@ private:
     void populateTaxRows();
     void populateResourceRows();
     void populateMaintenanceRows();
+    void populateTradeRows();
     void setRowBackground(int row, TradeTaxUtils::RowSeverity severity);
 
     AppData* appData_ { nullptr };
@@ -77,6 +79,7 @@ private:
     QPushButton* taxButton_ { nullptr };
     QPushButton* resourcesButton_ { nullptr };
     QPushButton* maintenanceButton_ { nullptr };
+    QPushButton* tradesButton_ { nullptr };
     QTableWidget* table_ { nullptr };
     TaxReportViewQt* reportView_ { nullptr };
     std::vector<TradeTaxUtils::TaxingUnitRow> reportRows_;

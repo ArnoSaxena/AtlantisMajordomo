@@ -49,6 +49,55 @@ mirror the area under test.
 - Keep checks focused and readable; avoid omnibus cases with tens of assertions
   spanning unrelated behaviors.
 
+### GIVE context-menu actions
+
+On both Win32 and Qt, successfully creating orders through **Give to unit** or
+**Give all items** automatically saves the editor through the normal Save Orders
+workflow, including recalculation and order warnings. Cancelling either dialog
+does not create GIVE orders.
+
+### PROMOTE structure warnings
+
+PROMOTE compares the issuer's and target's projected structures and region
+coordinates after ENTER, LEAVE, MOVE, and ADVANCE orders. Arriving units may be
+promoted; units leaving the structure produce a warning. A structure number
+match in a different region does not count as the same structure. Structure
+projections are recomputed when orders change.
+
+`Function/OrderWarningServiceTests.cpp` covers arrivals, departures, combined
+orders, matching structure numbers in different regions, and removing a
+departure order, using mocked units and repositories.
+
+### Map unit errors
+
+The map tab's unit Errors list shows only error events for the selected unit
+whose month and year match the latest loaded report. A clean latest turn shows
+an empty list rather than falling back to historical errors. Error history
+remains stored. Both UIs use the shared filter in `AppDataUtils`; `[UnitErrors]`
+cases in `Function/AppDataUtilsTests.cpp` cover period, unit, and event-type
+filtering and missing report periods with mocked repositories.
+
+### Faction type allocations
+
+The Factions tab shows a two-column **Type / Value** list. Double-click a value
+to edit it on Win32; edit the Value cell on Qt. The list's **Save** creates one
+`FACTION type points ...` order on the selected **Faction Command Unit**.
+Existing allocations are consolidated there, including after changing the
+command unit or saving orders in the map editor. When duplicates exist, the
+command unit's last allocation takes precedence; a newly saved unit's allocation
+takes precedence during an order edit.
+
+Pending orders supply the displayed values without overwriting the latest report
+values. **Reset** removes FACTION orders from all units of the faction and restores
+the reported allocation. Values must be nonnegative integers. Totals above
+**Max faction type points** (default 5) show a warning but can still be saved;
+the designated command unit also receives an order warning.
+
+`Function/OrderBusinessLogicTests.cpp` covers allocation generation, parsing,
+consolidation, command-unit relocation, reset, invalid input, and preservation
+of report values using mocked factions and units. `Function/OrderWarningServiceTests.cpp`
+covers exceeding the configured limit, the exact boundary, and warning removal.
+
 `Data/AppDataTests.cpp` uses constructor-injected repository mocks and mocked
 structure information. CSV inputs and flying-flag decisions remain separate
 scenarios. One clear scenario checks dispatch to all repositories; another
@@ -482,8 +531,28 @@ remaining requirement of 0.1 person displays as 1. Configured tax rates
 determine maximum and potential taxers and tax-row severity. Repository collaborators are mocked; cases are tagged
 `[TradeTaxUtils]`.
 
-Trade/Tax also provides a Maintenance mode with three columns: coordinates,
-maintenance needed, and available silver. It groups current-period main-faction
+Trade/Tax's Trades subtab matches reported For sale items against reported Wanted
+items across all known settlements, including settlements last seen in older
+reports. Both UIs show nine columns: item token, for-sale settlement name and
+coordinates, for-sale amount and unit price, wanted settlement name and
+coordinates, and wanted amount and unit price. Every matching seller/buyer pair
+is listed, regardless of profit, sorted by item and settlement coordinates.
+Pending BUY/SELL orders do not change these reported amounts. Double-clicking
+either settlement's columns opens its region on the map; the item column opens
+the for-sale region.
+
+`[Trades]` cases in `Function/TradeTaxUtilsTests.cpp` cover matching item tokens,
+complete market details, all seller/buyer combinations, unmatched items, reported
+versus after-orders markets, older reports, unprofitable matches, and excluding
+non-settlement markets.
+
+Trade/Tax also provides a Maintenance mode with four columns: coordinates,
+maintenance needed, available silver, and silver change. Silver change is
+available post-command silver minus maintenance minus the region's currently
+reported main-faction silver. Reported stock stays attributed to its original
+region when units move; NEW units contribute only to the projected balance.
+The change number is black for zero or growth, red for a decrease, without
+changing other text or the row background. It groups current-period main-faction
 units and NEW units by their projected end-of-movement (x,y,z), using
 post-command inventories.
 NEW units inherit affiliation from their origin unit. Silver is shared within
@@ -509,7 +578,7 @@ Both UI profiles use the same calculation and current configured ordinary/LEAD
 maintenance rates. `[Maintenance]` tests cover pooling, rates, movement budgets,
 roads, unknown-cost estimates, FORM isolation, passengers, boarding/leaving,
 coastal and flying rules, wrapping, period/faction filtering, empty inventories,
-negative balances, and large totals with mocked collaborators.
+negative balances, regional silver changes, and large totals with mocked collaborators.
 
 Trade/Tax's Tax mode keeps its existing region list in the left half and shows
 the selected region's shared tax summary and taxing-unit table in the right half.

@@ -41,9 +41,10 @@ namespace OrdersEditorUtils
   constexpr UINT kOrdersSelectAllCmd = 7006;
   constexpr UINT kOrdersFormNewUnitCmd = 7007;
   constexpr UINT kOrdersGiveCmd = 7008;
+  constexpr UINT kOrdersGiveAllItemsCmd = 7009;
 
   // Show the standard orders editor context menu. Returns selected command id or 0.
-  UINT showOrdersEditorMenu(HWND ownerHwnd, LPARAM lp);
+  UINT showOrdersEditorMenu(HWND ownerHwnd, LPARAM lp, bool canGiveAllItems);
 
   // Insert a FORM/empty/END block at the end of the edit control and focus empty line
   void insertFormBlockAtEnd(HWND editHwnd, int newNumber);

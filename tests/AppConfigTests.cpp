@@ -125,3 +125,28 @@ TEST_CASE("Leader maintenance rejects negative costs")
 
   CHECK_THROWS_AS(config.setMaintenancePerLeader(-1), std::invalid_argument);
 }
+
+TEST_CASE("Max faction type points defaults to five")
+{
+  AppConfig config(L"unused.config.json");
+
+  CHECK(config.getMaxFactionTypePoints() == 5);
+}
+
+TEST_CASE("Max faction type points accepts zero")
+{
+  AppConfig config(L"unused.config.json");
+
+  config.setMaxFactionTypePoints(0);
+
+  CHECK(config.getMaxFactionTypePoints() == 0);
+}
+
+TEST_CASE("Max faction type points rejects negative values without changing the configured limit")
+{
+  AppConfig config(L"unused.config.json");
+  config.setMaxFactionTypePoints(7);
+
+  CHECK_THROWS_AS(config.setMaxFactionTypePoints(-1), std::invalid_argument);
+  CHECK(config.getMaxFactionTypePoints() == 7);
+}

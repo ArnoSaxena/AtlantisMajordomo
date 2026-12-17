@@ -28,6 +28,7 @@
 #include "Data/OrderRepository.hpp"
 #include "Data/Region.hpp"
 #include "Data/Skill.hpp"
+#include "Data/Structure.hpp"
 #include "Data/Unit.hpp"
 #include "Data/UnitNew.hpp"
 #include "Data/UnitRepository.hpp"
@@ -59,6 +60,81 @@ bool isDeclareOrder(const std::wstring& order)
 }
 
 namespace OrderBusinessLogic {
+
+bool isQualifiedQuartermaster(const AppData& appData, int unitNumber)
+{
+    const Unit* unit = appData.unitRepository().findByNumber(unitNumber);
+    if (!unit || appData.skillRepository().trainingDaysToLevel(unit->getSkillDays(L"QUAM")) <= 0)
+    {
+        return false;
+    }
+
+    const auto& structures = appData.structureRepository();
+    for (std::size_t index = 0; index < structures.size(); ++index)
+    {
+        const Structure& structure = structures.at(index);
+        if (structure.getOwnerUnitId() != unitNumber)
+        {
+            continue;
+        }
+        const std::wstring type = StringUtils::toUpper(StringUtils::trimWhitespace(structure.getStructureType()));
+        const std::wstring name = StringUtils::toUpper(StringUtils::trimWhitespace(structure.getStructureName()));
+        if (type == L"CARAVANSERAI" || name == L"CARAVANSERAI")
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+GiveAllItemsResult buildGiveAllItemsCommands(const Unit& origin, const Unit* target,
+                                              const std::vector<std::wstring>& existingOrders)
+{
+    if (!target)
+    {
+        return { {}, L"Receiving unit not found." };
+    }
+
+    if (origin.getXCoordinate() != target->getXCoordinate() ||
+        origin.getYCoordinate() != target->getYCoordinate() ||
+        origin.getZCoordinate() != target->getZCoordinate())
+    {
+        return { {}, L"Receiving unit is not in the same region." };
+    }
+
+    bool insideForm = false;
+    for (const std::wstring& line : existingOrders)
+    {
+        int formNumber = 0;
+        if (!insideForm && OrderParsingUtils::tryParseFormNewUnitLine(line, formNumber))
+        {
+            insideForm = true;
+        }
+        else if (insideForm && StringUtils::toUpper(StringUtils::trimWhitespace(line)) == L"END")
+        {
+            insideForm = false;
+        }
+    }
+    if (insideForm)
+    {
+        return { {}, L"Complete the open FORM block before adding orders." };
+    }
+
+    GiveAllItemsResult result;
+    for (const auto& [token, count] : origin.getItems())
+    {
+        if (count > 0)
+        {
+            result.orders.push_back(L"GIVE " + std::to_wstring(target->getUnitNumber()) +
+                                    L" " + std::to_wstring(count) + L" " + token);
+        }
+    }
+    if (result.orders.empty())
+    {
+        result.error = L"The selected unit has no items to give.";
+    }
+    return result;
+}
 
 std::wstring buildGiveCommand(AppData& appData,
                               int originUnitNumber,
@@ -423,6 +499,128 @@ bool rewriteFactionDeclareOrders(AppData& appData,
     return changed;
 }
 
+bool parseFactionTypeOrder(const std::wstring& order, std::map<std::wstring, int>& values)
+{
+    values.clear();
+    std::vector<std::wstring> tokens;
+    std::vector<bool> quoted;
+    if (!OrderParsingUtils::tokenizeOrderLine(order, tokens, quoted) || tokens.empty())
+        return false;
+    if (tokens.front() == L"@")
+        tokens.erase(tokens.begin());
+    else if (!tokens.front().empty() && tokens.front().front() == L'@')
+        tokens.front().erase(tokens.front().begin());
+    if (tokens.size() < 3 || tokens.size() % 2 != 1 || StringUtils::toUpper(tokens.front()) != L"FACTION")
+        return false;
+
+    std::map<std::wstring, int> parsed;
+    for (std::size_t index = 1; index < tokens.size(); index += 2)
+    {
+        int points = 0;
+        if (!OrderParsingUtils::tryParseIntStrict(tokens[index + 1], points) || points < 0
+            || !parsed.emplace(StringUtils::toUpper(tokens[index]), points).second)
+            return false;
+    }
+    values = std::move(parsed);
+    return true;
+}
+
+std::wstring buildFactionTypeOrder(const std::map<std::wstring, int>& values)
+{
+    if (values.empty())
+        throw std::invalid_argument("No faction types are available from the report.");
+    std::wstring order = L"FACTION";
+    for (const auto& [name, points] : values)
+    {
+        if (name.empty() || name.find_first_of(L"\";\\\r\n@") != std::wstring::npos || points < 0)
+            throw std::invalid_argument("Faction types require valid names and nonnegative integer values.");
+        std::wstring token = StringUtils::toLower(name);
+        if (token.find_first_of(L" \t") != std::wstring::npos)
+            token = L"\"" + token + L"\"";
+        order += L" " + token + L" " + std::to_wstring(points);
+    }
+    return order;
+}
+
+FactionTypeOrderState getFactionTypeOrderState(const UnitRepository& units, const Faction& faction)
+{
+    FactionTypeOrderState state;
+    state.values = faction.getFactionTypes();
+    const int commandNumber = faction.resolveCommandUnitNumber(units);
+    bool foundOnCommandUnit = false;
+    for (std::size_t index = 0; index < units.size(); ++index)
+    {
+        const Unit& unit = units.at(index);
+        if (unit.getFactionNumber() != faction.getFactionNumber())
+            continue;
+        for (const auto& order : unit.getOrders())
+        {
+            std::wstring keyword;
+            if (OrderParsingUtils::tryExtractOrderKeywordUpper(order, keyword) && keyword == L"FACTION"
+                && (!foundOnCommandUnit || unit.getUnitNumber() == commandNumber))
+            {
+                state.order = order;
+                foundOnCommandUnit = unit.getUnitNumber() == commandNumber;
+            }
+        }
+    }
+    if (state.order.empty())
+        return state;
+
+    std::map<std::wstring, int> parsed;
+    if (!parseFactionTypeOrder(state.order, parsed))
+    {
+        state.error = L"FACTION: expected type/nonnegative integer pairs.";
+        return state;
+    }
+    auto effectiveValues = state.values;
+    for (const auto& [name, points] : parsed)
+    {
+        const auto found = std::find_if(effectiveValues.begin(), effectiveValues.end(),
+            [&](const auto& entry) { return StringUtils::toUpper(entry.first) == name; });
+        if (found == effectiveValues.end())
+        {
+            state.error = L"FACTION: unknown faction type " + name;
+            return state;
+        }
+        found->second = points;
+    }
+    state.values = std::move(effectiveValues);
+    return state;
+}
+
+std::vector<int> rewriteFactionTypeOrder(UnitRepository& units, const Faction& faction,
+                                         const std::wstring& order)
+{
+    const int commandNumber = faction.resolveCommandUnitNumber(units);
+    const Unit* commandUnit = units.findByNumber(commandNumber);
+    if (!order.empty() && (!commandUnit || commandUnit->getFactionNumber() != faction.getFactionNumber()))
+        throw std::runtime_error("Select an existing faction command unit belonging to this faction.");
+
+    std::vector<int> changed;
+    for (std::size_t index = 0; index < units.size(); ++index)
+    {
+        Unit* unit = units.findByNumber(units.at(index).getUnitNumber());
+        if (!unit || unit->getFactionNumber() != faction.getFactionNumber())
+            continue;
+        std::vector<std::wstring> orders;
+        if (!order.empty() && unit->getUnitNumber() == commandNumber)
+            orders.push_back(order);
+        for (const auto& line : unit->getOrders())
+        {
+            std::wstring keyword;
+            if (!OrderParsingUtils::tryExtractOrderKeywordUpper(line, keyword) || keyword != L"FACTION")
+                orders.push_back(line);
+        }
+        if (orders != unit->getOrders())
+        {
+            unit->setOrders(std::move(orders));
+            changed.push_back(unit->getUnitNumber());
+        }
+    }
+    return changed;
+}
+
 static void appendUnitOrders(const Unit& originUnit, OrderRepository& orderRepository,
                              bool includeFormOrders)
 {
@@ -479,9 +677,7 @@ static void appendUnitOrders(const Unit& originUnit, OrderRepository& orderRepos
     }
 }
 
-void syncOrderRepositoryForSavedUnit(AppData& appData,
-                                     int originUnitNumber,
-                                     bool recalculateAfterOrdersValues)
+static void syncSavedUnitOrders(AppData& appData, int originUnitNumber)
 {
     if (originUnitNumber <= 0)
     {
@@ -508,7 +704,44 @@ void syncOrderRepositoryForSavedUnit(AppData& appData,
         }
     }
     appendUnitOrders(*originUnit, orderRepository, true);
+}
 
+void setFactionTypeOrder(AppData& appData, const Faction& faction, const std::wstring& order)
+{
+    const auto changed = rewriteFactionTypeOrder(appData.unitRepository(), faction, order);
+    for (int number : changed)
+        syncSavedUnitOrders(appData, number);
+    if (!changed.empty())
+        OrderWarningService::runForMainFaction(appData);
+}
+
+void syncOrderRepositoryForSavedUnit(AppData& appData, int originUnitNumber,
+                                     bool recalculateAfterOrdersValues)
+{
+    if (originUnitNumber <= 0 || !appData.unitRepository().findByNumber(originUnitNumber))
+        return;
+    std::vector<int> changed;
+    auto& factions = appData.factionRepository();
+    if (const Faction* faction = factions.findByNumber(factions.getMainFactionNumber()))
+    {
+        auto state = getFactionTypeOrderState(appData.unitRepository(), *faction);
+        const Unit* origin = appData.unitRepository().findByNumber(originUnitNumber);
+        if (origin && origin->getFactionNumber() == faction->getFactionNumber())
+        {
+            for (const auto& line : origin->getOrders())
+            {
+                std::wstring keyword;
+                if (OrderParsingUtils::tryExtractOrderKeywordUpper(line, keyword) && keyword == L"FACTION")
+                    state.order = line;
+            }
+        }
+        if (!state.order.empty())
+            changed = rewriteFactionTypeOrder(appData.unitRepository(), *faction, state.order);
+    }
+    syncSavedUnitOrders(appData, originUnitNumber);
+    for (int number : changed)
+        if (number != originUnitNumber)
+            syncSavedUnitOrders(appData, number);
     if (recalculateAfterOrdersValues)
     {
         CommandSimulationService::recalculateAfterOrdersValues(appData);
@@ -537,6 +770,13 @@ bool addUnitRenameOrder(AppData& appData, int originUnitNumber, int formUnitNumb
 
 void rebuildOrderStateAfterLoad(AppData& appData)
 {
+    auto& factions = appData.factionRepository();
+    if (const Faction* faction = factions.findByNumber(factions.getMainFactionNumber()))
+    {
+        const auto state = getFactionTypeOrderState(appData.unitRepository(), *faction);
+        if (!state.order.empty())
+            rewriteFactionTypeOrder(appData.unitRepository(), *faction, state.order);
+    }
     int month = 0;
     int year = 0;
     const bool hasPeriod = appData.reportRepository().getLatestPeriod(month, year);

@@ -427,8 +427,8 @@ MapTabContentQt::MapTabContentQt(AppData&   appData,
     unitsList_->setColumnWidth(2, 50);
     unitsList_->setColumnWidth(3, 120);
     unitsList_->setColumnWidth(4, 150);
-    unitsList_->setColumnWidth(5, 60);
-    unitsList_->setColumnWidth(6, 70);
+    unitsList_->setColumnWidth(5, 78);
+    unitsList_->setColumnWidth(6, 91);
     unitsList_->setColumnWidth(7, 200);
     unitsList_->setColumnWidth(8, 200);
     unitsList_->setColumnWidth(9, 180);

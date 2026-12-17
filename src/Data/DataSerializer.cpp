@@ -141,6 +141,14 @@ bool DataSerializer::saveToFile(const AppData& appData, const std::wstring& file
       file << L"    {\n";
       file << L"      \"number\": " << faction.getFactionNumber() << L",\n";
       file << L"      \"name\": \"" << JsonUtils::escapeJsonString(faction.getName()) << L"\",\n";
+      file << L"      \"factionTypes\": {";
+      size_t typeIndex = 0;
+      for (const auto& [name, value] : faction.getFactionTypes())
+      {
+        if (typeIndex++ > 0) file << L", ";
+        file << L"\"" << JsonUtils::escapeJsonString(name) << L"\": " << value;
+      }
+      file << L"},\n";
       file << L"      \"mainFaction\": " << (faction.isMainFaction() ? L"true" : L"false") << L",\n";
       file << L"      \"password\": \"" << JsonUtils::escapeJsonString(faction.getPassword()) << L"\",\n";
       file << L"      \"taxedOrTradedRegionsCurrent\": " << faction.getTaxedOrTradedRegionsCurrent() << L",\n";
@@ -832,7 +840,14 @@ namespace
     return result;
   }
 
-  std::map<std::wstring, int> parseJsonStringIntMap(const std::wstring& jsonObject)
+  enum class StringIntMapKind
+  {
+    PositiveTokens,
+    FactionTypes
+  };
+
+  std::map<std::wstring, int> parseJsonStringIntMap(
+    const std::wstring& jsonObject, StringIntMapKind kind = StringIntMapKind::PositiveTokens)
   {
     std::map<std::wstring, int> result;
     std::wstring trimmed = StringUtils::trimWhitespace(jsonObject);
@@ -897,10 +912,14 @@ namespace
       }
 
       int amount = 0;
-      if (parseJsonNumber(content.substr(valueStart, valueEnd - valueStart), amount) && amount > 0 && !key.empty())
+      if (parseJsonNumber(content.substr(valueStart, valueEnd - valueStart), amount) &&
+          (kind == StringIntMapKind::FactionTypes ? amount >= 0 : amount > 0) && !key.empty())
       {
-        std::transform(key.begin(), key.end(), key.begin(),
-                       [](wchar_t ch) { return static_cast<wchar_t>(towupper(ch)); });
+        if (kind == StringIntMapKind::PositiveTokens)
+        {
+          std::transform(key.begin(), key.end(), key.begin(),
+                         [](wchar_t ch) { return static_cast<wchar_t>(towupper(ch)); });
+        }
         result[key] = amount;
       }
 
@@ -1132,6 +1151,7 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
         std::wstring password;
         bool mainFaction = false;
         std::map<int, int> declaredAttitudesMap;
+        std::map<std::wstring, int> factionTypes;
 
         size_t fieldPos = 0;
         while ((fieldPos = obj.find(L'"', fieldPos)) != std::wstring::npos)
@@ -1153,6 +1173,8 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
             parseJsonBool(fieldValue, mainFaction);
           else if (fieldName == L"password")
             parseJsonString(fieldValue, password);
+          else if (fieldName == L"factionTypes")
+            factionTypes = parseJsonStringIntMap(fieldValue, StringIntMapKind::FactionTypes);
           else if (fieldName == L"taxedOrTradedRegionsCurrent")
             parseJsonNumber(fieldValue, taxedOrTradedRegionsCurrent);
           else if (fieldName == L"taxedOrTradedRegionsMax")
@@ -1200,7 +1222,15 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
             }
           }
 
-          fieldPos = fieldEnd + 1;
+          if (fieldName == L"factionTypes" && !fieldValue.empty())
+          {
+            const size_t valuePos = obj.find(fieldValue, colonPos + 1);
+            fieldPos = valuePos == std::wstring::npos ? fieldEnd + 1 : valuePos + fieldValue.size();
+          }
+          else
+          {
+            fieldPos = fieldEnd + 1;
+          }
         }
 
         appData.factionRepository().add(number,
@@ -1221,6 +1251,7 @@ bool DataSerializer::loadFromFile(AppData& appData, const std::wstring& filePath
         // Set additional fields that were not in the original add() parameters
         if (Faction* faction = const_cast<Faction*>(appData.factionRepository().findByNumber(number)))
         {
+          faction->setFactionTypes(std::move(factionTypes));
           faction->setUnclaimedSilver(unclaimedSilver);
           faction->setUnclaimedSilverAfterOrders(unclaimedSilverAfterOrders);
           faction->setCommandUnitNumber(commandUnitNumber);

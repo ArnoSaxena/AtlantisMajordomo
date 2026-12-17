@@ -34,6 +34,7 @@
 #include "Function/CommandSimulationService.hpp"
 #include "Function/MapUtils.hpp"
 #include "Function/OrderParsingUtils.hpp"
+#include "Function/OrderBusinessLogic.hpp"
 #include "Function/StringUtils.hpp"
 #include "Function/UnitCapacityUtils.hpp"
 
@@ -96,136 +97,27 @@ const StructInfo* findStructInfoForStructure(const AppData& appData, const Struc
 }
 
 bool tryExtractStructureIdFromOrder(const std::wstring& orderLine,
-                                    const std::wstring& keyword,
                                     int& structureId)
 {
-  if (orderLine.length() <= keyword.length())
-  {
-    return false;
-  }
-
-  std::wstring afterKeyword = orderLine.substr(keyword.length());
-  const auto start = afterKeyword.find_first_not_of(L" \t");
-  if (start == std::wstring::npos)
-  {
-    return false;
-  }
-
-  afterKeyword = afterKeyword.substr(start);
   std::vector<std::wstring> tokens;
   std::vector<bool> tokenWasQuoted;
-  if (!tokenizeOrderLine(afterKeyword, tokens, tokenWasQuoted))
+  if (!tokenizeOrderLine(orderLine, tokens, tokenWasQuoted) || tokens.empty())
   {
     return false;
   }
 
-  for (auto it = tokens.rbegin(); it != tokens.rend(); ++it)
+  const std::size_t firstArgument = tokens.front() == L"@" ? 2 : 1;
+  for (std::size_t index = tokens.size(); index > firstArgument; --index)
   {
-    const std::wstring upperToken = StringUtils::toUpper(*it);
-    if (upperToken == L"IN")
+    int parsedId = 0;
+    if (tryParseIntStrict(tokens[index - 1], parsedId) && parsedId > 0)
     {
-      continue;
-    }
-
-    try
-    {
-      const int parsedId = std::stoi(*it);
-      if (parsedId > 0)
-      {
-        structureId = parsedId;
-        return true;
-      }
-    }
-    catch (...)
-    {
+      structureId = parsedId;
+      return true;
     }
   }
 
   return false;
-}
-
-// Templated on Unit/UnitNew, both of which expose matching coordinate accessors.
-template <typename UnitLike>
-bool tryResolveMoveDestinationCoordinates(const UnitLike& unit,
-                                          const std::wstring& orderLine,
-                                          const std::wstring& keyword,
-                                          int& destinationX,
-                                          int& destinationY)
-{
-  destinationX = unit.getXCoordinate();
-  destinationY = unit.getYCoordinate();
-
-  if (orderLine.length() <= keyword.length())
-  {
-    return true;
-  }
-
-  std::wstring afterKeyword = orderLine.substr(keyword.length());
-  const auto start = afterKeyword.find_first_not_of(L" \t");
-  if (start == std::wstring::npos)
-  {
-    return true;
-  }
-
-  afterKeyword = afterKeyword.substr(start);
-  std::vector<std::wstring> tokens;
-  std::vector<bool> tokenWasQuoted;
-  if (!tokenizeOrderLine(afterKeyword, tokens, tokenWasQuoted))
-  {
-    return false;
-  }
-
-  std::vector<std::wstring> directions;
-  directions.reserve(tokens.size());
-  for (const std::wstring& token : tokens)
-  {
-    const std::wstring normalizedDirection = MapUtils::normalizeHexDirection(token);
-    if (normalizedDirection.empty())
-    {
-      break;
-    }
-
-    directions.push_back(normalizedDirection);
-  }
-
-  if (directions.empty())
-  {
-    return true;
-  }
-
-  const std::vector<std::pair<int, int>> movePath =
-    MapUtils::calculateMovePathCoordinates(unit.getXCoordinate(), unit.getYCoordinate(), directions);
-  if (movePath.empty())
-  {
-    return true;
-  }
-
-  destinationX = movePath.back().first;
-  destinationY = movePath.back().second;
-  return true;
-}
-
-// Templated on Unit/UnitNew, both of which expose matching coordinate accessors.
-template <typename UnitLike>
-bool hasStructureAtMoveDestination(const AppData& appData,
-                                   const UnitLike& unit,
-                                   const std::wstring& orderLine,
-                                   const std::wstring& keyword,
-                                   int structureId)
-{
-  int destinationX = unit.getXCoordinate();
-  int destinationY = unit.getYCoordinate();
-  if (!tryResolveMoveDestinationCoordinates(unit, orderLine, keyword, destinationX, destinationY))
-  {
-    return false;
-  }
-
-  const Structure* structure = appData.structureRepository().findByIdAndCoordinates(
-    structureId,
-    destinationX,
-    destinationY,
-    unit.getZCoordinate());
-  return structure != nullptr;
 }
 
 int getManItemSkillLimitForWarning(const Item& item, const std::wstring& skillToken)
@@ -484,42 +376,19 @@ bool tryParseProduceOrderForWarningImpl(const std::wstring& orderLine,
   return !itemOperand.empty();
 }
 
-int doubledHexDistanceForWarning(int x1, int y1, int x2, int y2)
-{
-  const int dx = std::abs(x1 - x2);
-  const int dy = std::abs(y1 - y2);
-  if (dy <= dx)
-  {
-    return dx;
-  }
-
-  return dx + ((dy - dx) / 2);
-}
-
-bool isWithinTransportRangeForWarning(const Unit& sourceUnit, const Unit& targetUnit)
+template<typename SourceUnit, typename TargetUnit>
+bool isWithinTransportRangeForWarning(const SourceUnit& sourceUnit, const TargetUnit& targetUnit,
+                                       const std::optional<MapUtils::HorizontalWrap>& wrap)
 {
   if (sourceUnit.getZCoordinate() != targetUnit.getZCoordinate())
   {
     return false;
   }
 
-  return doubledHexDistanceForWarning(sourceUnit.getXCoordinate(),
-                                      sourceUnit.getYCoordinate(),
-                                      targetUnit.getXCoordinate(),
-                                      targetUnit.getYCoordinate()) <= 2;
-}
-
-bool isWithinTransportRangeForWarning(const Unit& sourceUnit, const UnitNew& targetUnit)
-{
-  if (sourceUnit.getZCoordinate() != targetUnit.getZCoordinate())
-  {
-    return false;
-  }
-
-  return doubledHexDistanceForWarning(sourceUnit.getXCoordinate(),
-                                      sourceUnit.getYCoordinate(),
-                                      targetUnit.getXCoordinate(),
-                                      targetUnit.getYCoordinate()) <= 2;
+  return MapUtils::hexDistance(sourceUnit.getXCoordinate(),
+                              sourceUnit.getYCoordinate(),
+                              targetUnit.getXCoordinate(),
+                              targetUnit.getYCoordinate(), wrap) <= 2;
 }
 
 } // anonymous namespace
@@ -973,6 +842,7 @@ void checkGiveMenRecipientWarnings(const AppData& appData,
                                    const std::map<std::wstring, int>& recipientItems,
                                    const std::map<std::wstring, int>& recipientSkills,
                                    const std::wstring& itemToken,
+                                   int transferredAmount,
                                    const std::wstring& recipientName,
                                    const std::wstring& orderLine)
 {
@@ -999,6 +869,30 @@ void checkGiveMenRecipientWarnings(const AppData& appData,
   if (leaders > 0 && itemToken != L"LEAD")
   {
     issuer.addWarning(L"GIVE: cannot give non-LEAD men to LEAD " + recipientName + L": " + orderLine);
+  }
+
+  constexpr long long daysPerManItem = 30;
+  long long combatDays = 0;
+  for (const auto& [token, days] : recipientSkills)
+  {
+    const std::wstring normalizedToken = StringUtils::normalizeToken(token);
+    if (normalizedToken == L"COMB" || normalizedToken == L"COMBAT")
+    {
+      combatDays = days;
+      break;
+    }
+  }
+
+  if (totalMen <= 0 || combatDays < static_cast<long long>(totalMen) * daysPerManItem)
+  {
+    return;
+  }
+
+  const long long resultingManCount = static_cast<long long>(totalMen) + transferredAmount;
+  if (combatDays < resultingManCount * daysPerManItem)
+  {
+    issuer.addWarning(L"GIVE: COMB would fall below level 1 in " + recipientName
+                      + L" (30 days per man item): " + orderLine);
   }
 }
 
@@ -1044,6 +938,11 @@ bool checkGiveShipWarning(const AppData& appData, UnitLike& issuer, bool issuerI
                          const std::wstring& orderLine,
                          std::map<FleetOwnerKey, FleetShipCounts>& fleets)
 {
+  const Item* ship = appData.itemRepository().findByIdentifierToken(token);
+  // Older datasets may contain ship metadata inferred from a man's or mount's capacity.
+  if (ship && (ship->isMan() || ship->isMount()))
+    return false;
+
   const auto keyFor = [](const auto& unit, bool isNew)
   {
     return FleetOwnerKey { isNew, unit.getUnitNumber(), unit.getXCoordinate(),
@@ -1053,7 +952,6 @@ bool checkGiveShipWarning(const AppData& appData, UnitLike& issuer, bool issuerI
   auto source = fleets.find(sourceKey);
   if (source == fleets.end())
     source = fleets.emplace(sourceKey, ownedFleetShips(appData, issuer, issuerIsNew)).first;
-  const Item* ship = appData.itemRepository().findByIdentifierToken(token);
   bool isShip = source->second.count(token) > 0 ||
                 (ship && (ship->getShipSpeedHexesPerMonth() > 0 || ship->getShipSailingSkillRequired() > 0));
   const auto& definitions = appData.structInfoRepository();
@@ -1320,7 +1218,7 @@ void checkGiveTakeWarningsForMainFaction(AppData& appData, int mainFactionNumber
         const std::wstring recipientName = (targetNewUnit ? L"NEW unit " : L"unit ")
           + std::to_wstring(destinationUnitNumber);
         checkGiveMenRecipientWarnings(appData, *unit, *destinationCounts, recipientSkills,
-                                      resolvedToken, recipientName, orderLine);
+                                      resolvedToken, transferAmount, recipientName, orderLine);
       }
 
       const int remainingAmount = availableAmount - transferAmount;
@@ -1383,27 +1281,31 @@ void checkTransportWarningsForMainFaction(AppData& appData, int mainFactionNumbe
 {
   auto& unitRepository = appData.unitRepository();
   auto& unitNewRepository = appData.unitNewRepository();
+  std::map<int, std::optional<MapUtils::HorizontalWrap>> wraps;
 
-  for (std::size_t index = 0; index < unitRepository.size(); ++index)
+  const auto checkOrders = [&](auto& unit, bool isNewUnit, const std::vector<std::wstring>& orders)
   {
-    const Unit& view = unitRepository.at(index);
-    if (view.getFactionNumber() != mainFactionNumber)
-    {
-      continue;
-    }
-
-    Unit* unit = unitRepository.findByNumber(view.getUnitNumber());
-    if (!unit)
-    {
-      continue;
-    }
-
-    for (const std::wstring& orderLine : filterOrdersIgnoringFormBlocks(unit->getOrders()))
+    for (const std::wstring& orderLine : orders)
     {
       WarningTransportOrder parsedOrder;
       if (!OrderParsingUtils::tryParseTransportOrder(orderLine, parsedOrder))
       {
         continue;
+      }
+
+      const std::wstring prefix = parsedOrder.isDistribute ? L"DISTRIBUTE: " : L"TRANSPORT: ";
+      const bool sourceIsQuartermaster =
+        !isNewUnit && OrderBusinessLogic::isQualifiedQuartermaster(appData, unit.getUnitNumber());
+      if (parsedOrder.isDistribute && !sourceIsQuartermaster)
+      {
+        unit.addWarning(prefix + L"issuing unit is not a quartermaster");
+      }
+
+      const int z = unit.getZCoordinate();
+      auto wrap = wraps.find(z);
+      if (wrap == wraps.end())
+      {
+        wrap = wraps.emplace(z, MapUtils::findHorizontalWrap(appData.regionRepository(), z)).first;
       }
 
       if (parsedOrder.targetIsNewUnit)
@@ -1422,14 +1324,19 @@ void checkTransportWarningsForMainFaction(AppData& appData, int mainFactionNumbe
 
         if (candidateTargets.empty())
         {
-          unit->addWarning(L"TRANSPORT: target NEW unit does not exist");
+          unit.addWarning(prefix + L"target NEW unit does not exist");
           continue;
+        }
+
+        if (!parsedOrder.isDistribute)
+        {
+          unit.addWarning(prefix + L"target NEW unit is not a quartermaster");
         }
 
         bool anyTargetInRange = false;
         for (const UnitNew* candidate : candidateTargets)
         {
-          if (candidate && isWithinTransportRangeForWarning(*unit, *candidate))
+          if (candidate && isWithinTransportRangeForWarning(unit, *candidate, wrap->second))
           {
             anyTargetInRange = true;
             break;
@@ -1438,7 +1345,7 @@ void checkTransportWarningsForMainFaction(AppData& appData, int mainFactionNumbe
 
         if (!anyTargetInRange)
         {
-          unit->addWarning(L"TRANSPORT: target NEW unit is out of range");
+          unit.addWarning(prefix + L"target NEW unit is out of range");
         }
 
         continue;
@@ -1447,14 +1354,60 @@ void checkTransportWarningsForMainFaction(AppData& appData, int mainFactionNumbe
       const Unit* targetUnit = unitRepository.findByNumber(parsedOrder.targetUnitNumber);
       if (!targetUnit)
       {
-        unit->addWarning(L"TRANSPORT: target unit does not exist");
+        unit.addWarning(prefix + L"target unit does not exist");
         continue;
       }
 
-      if (!isWithinTransportRangeForWarning(*unit, *targetUnit))
+      const bool targetIsQuartermaster =
+        OrderBusinessLogic::isQualifiedQuartermaster(appData, targetUnit->getUnitNumber());
+      if (!parsedOrder.isDistribute && !targetIsQuartermaster)
       {
-        unit->addWarning(L"TRANSPORT: target unit is out of range");
+        unit.addWarning(prefix + L"target unit is not a quartermaster");
       }
+      else if (parsedOrder.isDistribute && targetIsQuartermaster)
+      {
+        unit.addWarning(prefix + L"target unit is a quartermaster; use TRANSPORT");
+      }
+
+      if (!isWithinTransportRangeForWarning(unit, *targetUnit, wrap->second))
+      {
+        unit.addWarning(prefix + L"target unit is out of range");
+      }
+    }
+  };
+
+  for (std::size_t index = 0; index < unitRepository.size(); ++index)
+  {
+    const Unit& view = unitRepository.at(index);
+    if (view.getFactionNumber() != mainFactionNumber)
+    {
+      continue;
+    }
+
+    Unit* unit = unitRepository.findByNumber(view.getUnitNumber());
+    if (unit)
+    {
+      checkOrders(*unit, false, filterOrdersIgnoringFormBlocks(unit->getOrders()));
+    }
+  }
+
+  for (std::size_t index = 0; index < unitNewRepository.size(); ++index)
+  {
+    const UnitNew& view = unitNewRepository.at(index);
+    const Unit* origin = unitRepository.findByNumber(view.getOriginUnit());
+    const int faction = view.getFactionNumber() > 0
+      ? view.getFactionNumber()
+      : origin ? origin->getFactionNumber() : 0;
+    if (!origin || faction != mainFactionNumber)
+    {
+      continue;
+    }
+
+    UnitNew* unit = unitNewRepository.findByNumberAndCoordinates(
+      view.getUnitNumber(), view.getXCoordinate(), view.getYCoordinate(), view.getZCoordinate());
+    if (unit)
+    {
+      checkOrders(*unit, true, extractFormNewUnitBlock(origin->getOrders(), view.getUnitNumber()));
     }
   }
 }
@@ -1603,7 +1556,10 @@ void checkStudyWarningsForMainFaction(AppData& appData, int mainFactionNumber)
         const int cappedDays = maxTrainingDaysForLevelLimitForWarning(*unitLevelLimit);
         if (proposedDays > cappedDays)
         {
-          unit->addWarning(L"skill limit exceeded for STUDY " + resolvedSkillToken);
+          if (currentDays >= cappedDays)
+          {
+            unit->addWarning(L"skill limit exceeded for STUDY " + resolvedSkillToken);
+          }
           estimatedSkillDays[resolvedSkillToken] = (std::max)(currentDays, (std::min)(proposedDays, cappedDays));
         }
         else
@@ -2073,11 +2029,24 @@ void checkMoveCapacityWarningsForMainFaction(AppData& appData, int mainFactionNu
   }
 }
 
+struct FutureStructureLocation
+{
+  int structureId;
+  int x;
+  int y;
+  int z;
+
+  bool operator==(const FutureStructureLocation&) const = default;
+};
+
 // Templated on Unit/UnitNew, both of which expose matching structure/warning accessors.
 template <typename UnitLike>
-void applyFutureStructureIdFromOrders(AppData& appData, UnitLike& unit, const std::vector<std::wstring>& orderLines)
+FutureStructureLocation applyFutureStructureIdFromOrders(
+  AppData& appData, UnitLike& unit, const std::vector<std::wstring>& orderLines)
 {
-  unit.setFutureStructureId(unit.getStructureId());
+  FutureStructureLocation location {
+    unit.getStructureId(), unit.getXCoordinate(), unit.getYCoordinate(), unit.getZCoordinate()
+  };
 
   for (const std::wstring& orderLine : orderLines)
   {
@@ -2089,53 +2058,66 @@ void applyFutureStructureIdFromOrders(AppData& appData, UnitLike& unit, const st
 
     if (keyword == L"MOVE" || keyword == L"ADVANCE")
     {
-      int structureId = 0;
-      if (tryExtractStructureIdFromOrder(orderLine, keyword, structureId))
+      const auto path = MapUtils::calculateUnitMovePath({orderLine}, 0, location.x, location.y);
+      if (!path.coordinates.empty())
       {
-        if (hasStructureAtMoveDestination(appData, unit, orderLine, keyword, structureId))
+        location.x = path.coordinates.back().first;
+        location.y = path.coordinates.back().second;
+        if (const auto wrap = MapUtils::findHorizontalWrap(appData.regionRepository(), location.z))
         {
-          unit.setFutureStructureId(structureId);
+          location.x = MapUtils::wrapMapXCoordinate(location.x, wrap->minX, wrap->maxX);
+        }
+        location.structureId = 0;
+      }
+
+      int structureId = 0;
+      if (tryExtractStructureIdFromOrder(orderLine, structureId))
+      {
+        if (appData.structureRepository().findByIdAndCoordinates(
+              structureId, location.x, location.y, location.z))
+        {
+          location.structureId = structureId;
         }
         else
         {
           unit.addWarning(
             keyword + L": target structure " + std::to_wstring(structureId) + L" not found in destination region");
         }
-        break;
       }
     }
     else if (keyword == L"LEAVE")
     {
-      unit.setFutureStructureId(0);
-      break;
+      location.structureId = 0;
     }
     else if (keyword == L"ENTER")
     {
       int structureId = 0;
-      if (tryExtractStructureIdFromOrder(orderLine, keyword, structureId))
+      if (tryExtractStructureIdFromOrder(orderLine, structureId))
       {
         const Structure* structure = appData.structureRepository().findByIdAndCoordinates(
           structureId,
-          unit.getXCoordinate(),
-          unit.getYCoordinate(),
-          unit.getZCoordinate());
+          location.x,
+          location.y,
+          location.z);
         if (structure)
         {
-          unit.setFutureStructureId(structureId);
+          location.structureId = structureId;
         }
         else
         {
           unit.addWarning(
             keyword + L": target structure " + std::to_wstring(structureId) + L" not found in current region");
         }
-        break;
       }
     }
   }
+  unit.setFutureStructureId(location.structureId);
+  return location;
 }
 
-void updateFutureStructureIdsForMainFaction(AppData& appData, int mainFactionNumber)
+std::map<int, FutureStructureLocation> updateFutureStructureIdsForMainFaction(AppData& appData, int mainFactionNumber)
 {
+  std::map<int, FutureStructureLocation> locations;
   auto& unitRepository = appData.unitRepository();
   for (std::size_t index = 0; index < unitRepository.size(); ++index)
   {
@@ -2151,7 +2133,8 @@ void updateFutureStructureIdsForMainFaction(AppData& appData, int mainFactionNum
       continue;
     }
 
-    applyFutureStructureIdFromOrders(appData, *unit, filterOrdersIgnoringFormBlocks(unit->getOrders()));
+    locations.emplace(unit->getUnitNumber(),
+      applyFutureStructureIdFromOrders(appData, *unit, filterOrdersIgnoringFormBlocks(unit->getOrders())));
   }
 
   // UnitNew entries have no orders of their own; their commands live in the
@@ -2194,10 +2177,19 @@ void updateFutureStructureIdsForMainFaction(AppData& appData, int mainFactionNum
       OrderParsingUtils::extractFormNewUnitBlock(originUnit->getOrders(), unitNew->getUnitNumber());
     applyFutureStructureIdFromOrders(appData, *unitNew, formBlockOrders);
   }
+  return locations;
 }
 
-void checkPromoteWarningsForMainFaction(AppData& appData, int mainFactionNumber)
+void checkPromoteWarningsForMainFaction(AppData& appData, int mainFactionNumber,
+                                       const std::map<int, FutureStructureLocation>& locations)
 {
+  const auto locationFor = [&](const Unit& unit)
+  {
+    const auto found = locations.find(unit.getUnitNumber());
+    return found != locations.end() ? found->second : FutureStructureLocation {
+      unit.getStructureId(), unit.getXCoordinate(), unit.getYCoordinate(), unit.getZCoordinate()
+    };
+  };
   auto& unitRepository = appData.unitRepository();
   for (std::size_t index = 0; index < unitRepository.size(); ++index)
   {
@@ -2250,12 +2242,10 @@ void checkPromoteWarningsForMainFaction(AppData& appData, int mainFactionNumber)
       }
 
       const Unit* promotedUnit = unitRepository.findByNumber(promotedUnitNumber);
+      const auto issuerLocation = locationFor(*unit);
       const bool sameStructure = promotedUnit &&
-        unit->getStructureId() > 0 &&
-        promotedUnit->getStructureId() == unit->getStructureId() &&
-        promotedUnit->getXCoordinate() == unit->getXCoordinate() &&
-        promotedUnit->getYCoordinate() == unit->getYCoordinate() &&
-        promotedUnit->getZCoordinate() == unit->getZCoordinate();
+        issuerLocation.structureId > 0 &&
+        locationFor(*promotedUnit) == issuerLocation;
       if (!sameStructure)
       {
         unit->addWarning(
@@ -2566,6 +2556,7 @@ void OrderWarningService::runForMainFaction(AppData& appData)
   const auto& factionRepository = appData.factionRepository();
   int mainFactionCount = 0;
   int mainFactionNumber = 0;
+  const Faction* mainFaction = nullptr;
   for (std::size_t index = 0; index < factionRepository.size(); ++index)
   {
     const Faction& faction = factionRepository.at(index);
@@ -2573,12 +2564,35 @@ void OrderWarningService::runForMainFaction(AppData& appData)
     {
       ++mainFactionCount;
       mainFactionNumber = faction.getFactionNumber();
+      mainFaction = &faction;
     }
   }
 
   if (mainFactionCount != 1)
   {
     return;
+  }
+
+  const auto factionOrder = OrderBusinessLogic::getFactionTypeOrderState(unitRepository, *mainFaction);
+  if (!factionOrder.order.empty())
+  {
+    Unit* commandUnit = unitRepository.findByNumber(mainFaction->resolveCommandUnitNumber(unitRepository));
+    if (commandUnit)
+    {
+      if (!factionOrder.error.empty())
+        commandUnit->addWarning(factionOrder.error);
+      std::map<std::wstring, int> points;
+      if (OrderBusinessLogic::parseFactionTypeOrder(factionOrder.order, points))
+      {
+        long long total = 0;
+        for (const auto& [name, value] : points)
+          total += value;
+        const int maximum = appData.appConfig().getMaxFactionTypePoints();
+        if (total > maximum)
+          commandUnit->addWarning(L"FACTION: total faction type points " + std::to_wstring(total)
+            + L" exceeds maximum " + std::to_wstring(maximum) + L".");
+      }
+    }
   }
 
   checkDuplicateFormNumbersForMainFaction(appData, mainFactionNumber);
@@ -2594,8 +2608,8 @@ void OrderWarningService::runForMainFaction(AppData& appData)
   checkTeachWarningsForMainFaction(appData, mainFactionNumber);
   checkMoveCapacityWarningsForMainFaction(appData, mainFactionNumber);
   checkMovementCostWarningsForMainFaction(appData, mainFactionNumber);
-  checkPromoteWarningsForMainFaction(appData, mainFactionNumber);
-  updateFutureStructureIdsForMainFaction(appData, mainFactionNumber);
+  const auto futureLocations = updateFutureStructureIdsForMainFaction(appData, mainFactionNumber);
+  checkPromoteWarningsForMainFaction(appData, mainFactionNumber, futureLocations);
   checkShipCapacityWarningsForMainFaction(appData, mainFactionNumber);
 }
 

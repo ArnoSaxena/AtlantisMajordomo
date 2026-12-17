@@ -24,6 +24,7 @@
 
 #include "AppConfig.hpp"
 #include "Data/AppData.hpp"
+#include "Data/EventRepository.hpp"
 #include "Data/Report.hpp"
 #include "Data/ReportRepository.hpp"
 #include "Function/MonthUtils.hpp"
@@ -133,6 +134,29 @@ bool importReportFromFile(AppData& appData,
     appData.getMagicSkillTriggerPhrases(),
     syncFactionFromHeader
   );
+}
+
+std::vector<const Event*> getUnitErrorsForLatestPeriod(const AppData& appData, int unitNumber)
+{
+  int month = 0;
+  int year = 0;
+  if (!appData.reportRepository().getLatestPeriod(month, year))
+  {
+    return {};
+  }
+
+  std::vector<const Event*> result;
+  const auto& events = appData.eventRepository();
+  for (std::size_t index = 0; index < events.size(); ++index)
+  {
+    const Event& event = events.at(index);
+    if (event.getUnitId() == unitNumber && event.isErrorEvent() &&
+        event.getMonth() == month && event.getYear() == year)
+    {
+      result.push_back(&event);
+    }
+  }
+  return result;
 }
 
 std::vector<WarningRow> getWarningsForLatestPeriod(const AppData& appData)

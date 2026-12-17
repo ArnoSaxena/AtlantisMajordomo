@@ -365,10 +365,32 @@ void MapTabContent::populateUnitsForSelectedRegion()
         continue;
       }
 
-      if (unit.getStructureId() == structure.getStructureId() &&
+      const int effectiveStructureId = unit.getFutureStructureId() > 0
+        ? unit.getFutureStructureId()
+        : unit.getFutureStructureId() == 0
+          ? 0
+          : unit.getStructureId();
+      if (effectiveStructureId == structure.getStructureId() &&
           unit.getXCoordinate() == structure.getXCoordinate() &&
           unit.getYCoordinate() == structure.getYCoordinate() &&
           unit.getZCoordinate() == structure.getZCoordinate())
+      {
+        return true;
+      }
+    }
+
+    for (std::size_t index = 0; index < unitNewRepository.size(); ++index)
+    {
+      const UnitNew& unitNew = unitNewRepository.at(index);
+      if (hasLatestPeriod && (unitNew.getMonth() != latestMonth || unitNew.getYear() != latestYear))
+      {
+        continue;
+      }
+
+      if (unitNew.getFutureStructureId() == structure.getStructureId() &&
+          unitNew.getXCoordinate() == structure.getXCoordinate() &&
+          unitNew.getYCoordinate() == structure.getYCoordinate() &&
+          unitNew.getZCoordinate() == structure.getZCoordinate())
       {
         return true;
       }
@@ -556,7 +578,7 @@ void MapTabContent::populateItemsForSelectedUnit(const Unit* unit)
   {
     itemTokens.insert(itemToken);
   }
-  for (const std::wstring& touchedToken : OrderItemTokenUtils::collectTouchedItemTokensForUnit(*appData_, unit->getUnitNumber(), false))
+  for (const std::wstring& touchedToken : OrderItemTokenUtils::collectTouchedItemTokensForUnit(*appData_, unit->getUnitNumber()))
   {
     itemTokens.insert(touchedToken);
   }
@@ -675,7 +697,7 @@ void MapTabContent::populateItemsForSelectedUnit(const UnitNew* unitNew)
   {
     itemTokens.insert(itemToken);
   }
-  for (const std::wstring& touchedToken : OrderItemTokenUtils::collectTouchedItemTokensForUnit(*appData_, unitNew->getUnitNumber(), true))
+  for (const std::wstring& touchedToken : OrderItemTokenUtils::collectTouchedItemTokensForUnit(*appData_, *unitNew))
   {
     itemTokens.insert(touchedToken);
   }
@@ -944,8 +966,7 @@ int MapTabContent::populateErrorsList(const Unit* unit)
     return 0;
   }
 
-  const auto& eventRepository = appData_->eventRepository();
-  const std::vector<const Event*> unitErrors = eventRepository.findErrorsByUnitId(unit->getUnitNumber());
+  const auto unitErrors = AppDataUtils::getUnitErrorsForLatestPeriod(*appData_, unit->getUnitNumber());
   int row = 0;
   for (const Event* eventValue : unitErrors)
   {

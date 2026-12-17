@@ -29,6 +29,8 @@
 #include "Data/Skill.hpp"
 #include "Data/Unit.hpp"
 #include "Data/UnitNew.hpp"
+#include "Function/MapUtils.hpp"
+#include "Function/OrderBusinessLogic.hpp"
 #include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 
@@ -140,6 +142,7 @@ namespace
   */
   struct TransportCommand
   {
+    bool isDistribute { false };
     int targetUnitId { 0 }; /**< Destination unit number. */
     bool targetIsNewUnit { false }; /**< True when the destination is a NEW unit syntax. */
     std::wstring itemOperand; /**< Raw item operand from the order text. */
@@ -277,6 +280,7 @@ namespace
   */
   struct RegionCommandSimulation
   {
+    std::optional<MapUtils::HorizontalWrap> horizontalWrap;
     std::map<int, const Unit*> regionUnits; /**< Units physically in the simulated region. */
     std::map<int, const UnitNew*> regionNewUnits; /**< NEW units physically in the simulated region. */
     std::map<int, const Unit*> nearbyUnits; /**< Units within transport range (distance <= 2). */
@@ -792,6 +796,7 @@ namespace
     }
 
     command = {};
+    command.isDistribute = parsed.isDistribute;
     command.targetUnitId = parsed.targetUnitNumber;
     command.targetIsNewUnit = parsed.targetIsNewUnit;
     command.mode = parsed.mode;
@@ -1056,73 +1061,21 @@ namespace
   }
 
   /**
-  * @brief Computes doubled hex-grid distance between two coordinates.
-  */
-  int doubledHexDistance(int x1, int y1, int x2, int y2)
-  {
-    const int dx = std::abs(x1 - x2);
-    const int dy = std::abs(y1 - y2);
-    if (dy <= dx)
-    {
-      return dx;
-    }
-
-    return dx + ((dy - dx) / 2);
-  }
-
-  /**
   * @brief Returns true when two units are within allowed transport distance.
   */
-  bool isWithinTransportRange(const Unit& sourceUnit, const Unit& targetUnit)
+  template<typename SourceUnit, typename TargetUnit>
+  bool isWithinTransportRange(const SourceUnit& sourceUnit, const TargetUnit& targetUnit,
+                               const std::optional<MapUtils::HorizontalWrap>& wrap)
   {
     if (sourceUnit.getZCoordinate() != targetUnit.getZCoordinate())
     {
       return false;
     }
 
-    return doubledHexDistance(sourceUnit.getXCoordinate(),
-                              sourceUnit.getYCoordinate(),
-                              targetUnit.getXCoordinate(),
-                              targetUnit.getYCoordinate()) <= 2;
-  }
-
-  bool isWithinTransportRange(const Unit& sourceUnit, const UnitNew& targetUnit)
-  {
-    if (sourceUnit.getZCoordinate() != targetUnit.getZCoordinate())
-    {
-      return false;
-    }
-
-    return doubledHexDistance(sourceUnit.getXCoordinate(),
-                              sourceUnit.getYCoordinate(),
-                              targetUnit.getXCoordinate(),
-                              targetUnit.getYCoordinate()) <= 2;
-  }
-
-  bool isWithinTransportRange(const UnitNew& sourceUnit, const Unit& targetUnit)
-  {
-    if (sourceUnit.getZCoordinate() != targetUnit.getZCoordinate())
-    {
-      return false;
-    }
-
-    return doubledHexDistance(sourceUnit.getXCoordinate(),
-                              sourceUnit.getYCoordinate(),
-                              targetUnit.getXCoordinate(),
-                              targetUnit.getYCoordinate()) <= 2;
-  }
-
-  bool isWithinTransportRange(const UnitNew& sourceUnit, const UnitNew& targetUnit)
-  {
-    if (sourceUnit.getZCoordinate() != targetUnit.getZCoordinate())
-    {
-      return false;
-    }
-
-    return doubledHexDistance(sourceUnit.getXCoordinate(),
-                              sourceUnit.getYCoordinate(),
-                              targetUnit.getXCoordinate(),
-                              targetUnit.getYCoordinate()) <= 2;
+    return MapUtils::hexDistance(sourceUnit.getXCoordinate(),
+                                sourceUnit.getYCoordinate(),
+                                targetUnit.getXCoordinate(),
+                                targetUnit.getYCoordinate(), wrap) <= 2;
   }
 
   /**
@@ -1247,42 +1200,6 @@ namespace
     {
       return false;
     }
-  }
-
-  /**
-  * @brief Checks whether a unit can legally perform transport via caravanserai rules.
-  */
-  bool unitOwnsCaravanseraiAndHasQuam(const AppData& appData, int unitNumber)
-  {
-    const Unit* unit = appData.unitRepository().findByNumber(unitNumber);
-    if (!unit)
-    {
-      return false;
-    }
-
-    if (appData.skillRepository().trainingDaysToLevel(unit->getSkillDays(L"QUAM")) <= 0)
-    {
-      return false;
-    }
-
-    const StructureRepository& structureRepository = appData.structureRepository();
-    for (std::size_t index = 0; index < structureRepository.size(); ++index)
-    {
-      const Structure& structure = structureRepository.at(index);
-      if (structure.getOwnerUnitId() != unitNumber)
-      {
-        continue;
-      }
-
-      const std::wstring normalizedType = StringUtils::toUpper(StringUtils::trimWhitespace(structure.getStructureType()));
-      const std::wstring normalizedName = StringUtils::toUpper(StringUtils::trimWhitespace(structure.getStructureName()));
-      if (normalizedType == L"CARAVANSERAI" || normalizedName == L"CARAVANSERAI")
-      {
-        return true;
-      }
-    }
-
-    return false;
   }
 
   /**
@@ -2062,8 +1979,8 @@ namespace
         const auto canReachDestination = [&](const auto& source)
         {
           return transportCommand.targetIsNewUnit
-            ? isWithinTransportRange(source, *destinationNewUnit)
-            : isWithinTransportRange(source, *destinationUnit);
+            ? isWithinTransportRange(source, *destinationNewUnit, simulation.horizontalWrap)
+            : isWithinTransportRange(source, *destinationUnit, simulation.horizontalWrap);
         };
 
         if (isNewUnit)
@@ -2081,11 +1998,13 @@ namespace
         }
 
         const bool originIsQualifiedOwner =
-          !isNewUnit && unitOwnsCaravanseraiAndHasQuam(appData, originUnitNumber);
+          !isNewUnit && OrderBusinessLogic::isQualifiedQuartermaster(appData, originUnitNumber);
         const bool destinationIsQualifiedOwner =
           !transportCommand.targetIsNewUnit &&
-          unitOwnsCaravanseraiAndHasQuam(appData, transportCommand.targetUnitId);
-        if (!originIsQualifiedOwner && !destinationIsQualifiedOwner)
+          OrderBusinessLogic::isQualifiedQuartermaster(appData, transportCommand.targetUnitId);
+        if (transportCommand.isDistribute
+              ? (!originIsQualifiedOwner || destinationIsQualifiedOwner)
+              : !destinationIsQualifiedOwner)
         {
           return;
         }
@@ -3452,6 +3371,7 @@ namespace
                                                 CommandPhase maxPhase = CommandPhase::Transport)
   {
     RegionCommandSimulation simulation;
+    simulation.horizontalWrap = MapUtils::findHorizontalWrap(appData.regionRepository(), regionZ);
     std::vector<ScheduledCommand> scheduledCommands;
     int latestReportMonth = 0;
     int latestReportYear = 0;
@@ -3484,7 +3404,8 @@ namespace
         continue;
       }
 
-      if (doubledHexDistance(candidate.getXCoordinate(), candidate.getYCoordinate(), regionX, regionY) <= 2)
+      if (MapUtils::hexDistance(candidate.getXCoordinate(), candidate.getYCoordinate(),
+                                 regionX, regionY, simulation.horizontalWrap) <= 2)
       {
         simulation.nearbyUnits[unitNumber] = &candidate;
         simulation.itemCountsByUnit[unitNumber] = normalizeItemCountsMap(candidate.getItems());
@@ -3523,7 +3444,8 @@ namespace
         continue;
       }
 
-      if (doubledHexDistance(candidate.getXCoordinate(), candidate.getYCoordinate(), regionX, regionY) <= 2)
+      if (MapUtils::hexDistance(candidate.getXCoordinate(), candidate.getYCoordinate(),
+                                 regionX, regionY, simulation.horizontalWrap) <= 2)
       {
         const auto existingNearbyIter = simulation.nearbyNewUnits.find(unitNumber);
         bool candidateIsLocal =

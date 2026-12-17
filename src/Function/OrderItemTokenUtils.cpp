@@ -24,6 +24,7 @@
 #include "Data/AppData.hpp"
 #include "Data/Item.hpp"
 #include "Data/Order.hpp"
+#include "Data/UnitNew.hpp"
 #include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 
@@ -87,12 +88,14 @@ bool tryConsumeUnitReference(const std::vector<std::wstring>& tokens, std::size_
     return true;
 }
 
-std::set<std::wstring> collectTouchedItemTokensForUnit(const AppData& appData,
-                                                       int unitNumber,
-                                                       bool isNewUnit)
+namespace
+{
+std::set<std::wstring> collectTouchedItemTokens(const AppData& appData,
+                                               int unitNumber,
+                                               const UnitNew* unitNew)
 {
     std::set<std::wstring> touchedTokens;
-    const std::vector<Order>* orders = appData.orderRepository().getOrdersForUnit(unitNumber, isNewUnit);
+    const std::vector<Order>* orders = appData.orderRepository().getOrdersForUnit(unitNumber, unitNew != nullptr);
     if (!orders)
     {
         return touchedTokens;
@@ -100,6 +103,14 @@ std::set<std::wstring> collectTouchedItemTokensForUnit(const AppData& appData,
 
     for (const Order& order : *orders)
     {
+        if (unitNew &&
+            (order.getXCoordinate() != unitNew->getXCoordinate() ||
+             order.getYCoordinate() != unitNew->getYCoordinate() ||
+             order.getZCoordinate() != unitNew->getZCoordinate()))
+        {
+            continue;
+        }
+
         std::vector<std::wstring> tokens;
         std::vector<bool> quoted;
         if (!OrderParsingUtils::tokenizeOrderLine(order.getFullOrderText(), tokens, quoted) || tokens.empty())
@@ -170,6 +181,19 @@ std::set<std::wstring> collectTouchedItemTokensForUnit(const AppData& appData,
     }
 
     return touchedTokens;
+}
+}
+
+std::set<std::wstring> collectTouchedItemTokensForUnit(const AppData& appData,
+                                                       int unitNumber)
+{
+    return collectTouchedItemTokens(appData, unitNumber, nullptr);
+}
+
+std::set<std::wstring> collectTouchedItemTokensForUnit(const AppData& appData,
+                                                       const UnitNew& unitNew)
+{
+    return collectTouchedItemTokens(appData, unitNew.getUnitNumber(), &unitNew);
 }
 
 } // namespace OrderItemTokenUtils

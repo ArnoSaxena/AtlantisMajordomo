@@ -46,6 +46,7 @@ struct POINT
 class Faction;
 class AppData;
 class Region;
+class RegionRepository;
 class Structure;
 class StructInfoRepository;
 class UnitRepository;
@@ -241,6 +242,11 @@ std::vector<MoveStepState> evaluateMovePath(
 std::optional<HorizontalWrap> findHorizontalWrap(int regionX, int regionY,
                                                   const std::wstring& regionReport);
 std::optional<HorizontalWrap> findHorizontalWrap(const std::vector<const Region*>& regions);
+std::optional<HorizontalWrap> findHorizontalWrap(const RegionRepository& regions, int z);
+
+// Doubled-coordinate hex distance, using the shortest horizontal route when an exit proves wrapping.
+long long hexDistance(int x1, int y1, int x2, int y2,
+                      const std::optional<HorizontalWrap>& wrap = std::nullopt);
 
 std::vector<int> wrappedVisualColumns(int regionX, int mapMinX, int mapMaxX,
                                       int leftPadding, int rightPadding,

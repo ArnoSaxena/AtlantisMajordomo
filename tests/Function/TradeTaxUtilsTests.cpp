@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -481,6 +482,14 @@ struct TradeTaxUtilsFixture
     return region;
   }
 
+  Region& settlement(const std::wstring& name, int x, int y, int z = 1)
+  {
+    Region& region = regions.addRegion(x, y, z, 6, 10, 0, 0);
+    region.setContainsSettlement(true);
+    region.setSettlementName(name);
+    return region;
+  }
+
   Unit& sailingOwner(std::vector<std::wstring> orders, int speed = 3, bool flying = false,
                      int requiredSailing = 0)
   {
@@ -495,6 +504,126 @@ struct TradeTaxUtilsFixture
 };
 
 } // namespace
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Trades matches item tokens and includes both settlements' market details", "[TradeTaxUtils][Trades]")
+{
+  settlement(L"Seller", 4, 5).setForSale({{L"iron", {120, 10}}});
+  settlement(L"Buyer", 6, 7, 2).setWanted({{L"IRON", {75, 18}}});
+
+  const auto rows = TradeTaxUtils::buildTradeRows(appData);
+
+  REQUIRE(rows.size() == 1);
+  const auto& row = rows.front();
+  CHECK(row.itemToken == L"IRON");
+  CHECK(row.saleSettlement == L"Seller");
+  CHECK(row.saleCoordinates == L"(4,5)");
+  CHECK(row.saleAmount == 120);
+  CHECK(row.salePrice == 10);
+  CHECK(row.wantedSettlement == L"Buyer");
+  CHECK(row.wantedCoordinates == L"(6,7,2)");
+  CHECK(row.wantedAmount == 75);
+  CHECK(row.wantedPrice == 18);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Trades includes every matching seller and buyer combination", "[TradeTaxUtils][Trades]")
+{
+  settlement(L"Seller A", 4, 5).setForSale({{L"IRON", {120, 10}}});
+  settlement(L"Seller B", 6, 7).setForSale({{L"IRON", {80, 12}}});
+  settlement(L"Buyer A", 8, 9).setWanted({{L"IRON", {75, 18}}});
+  settlement(L"Buyer B", 10, 11).setWanted({{L"IRON", {50, 20}}});
+
+  const auto rows = TradeTaxUtils::buildTradeRows(appData);
+
+  REQUIRE(rows.size() == 4);
+  std::set<std::pair<std::wstring, std::wstring>> pairs;
+  for (const auto& row : rows)
+    pairs.emplace(row.saleSettlement, row.wantedSettlement);
+  const std::set<std::pair<std::wstring, std::wstring>> expected {
+    {L"Seller A", L"Buyer A"}, {L"Seller A", L"Buyer B"},
+    {L"Seller B", L"Buyer A"}, {L"Seller B", L"Buyer B"}
+  };
+  CHECK(pairs == expected);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Trades excludes items without matching demand", "[TradeTaxUtils][Trades]")
+{
+  settlement(L"Seller", 4, 5).setForSale({{L"IRON", {120, 10}}});
+  settlement(L"Buyer", 6, 7).setWanted({{L"WOOD", {75, 18}}});
+
+  const auto rows = TradeTaxUtils::buildTradeRows(appData);
+
+  CHECK(rows.empty());
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Trades uses reported markets rather than after-orders markets", "[TradeTaxUtils][Trades]")
+{
+  auto& seller = settlement(L"Seller", 4, 5);
+  seller.setForSale({{L"IRON", {120, 10}}});
+  seller.setForSaleAfterOrders({{L"IRON", {5, 11}}});
+  auto& buyer = settlement(L"Buyer", 6, 7);
+  buyer.setWanted({{L"IRON", {75, 18}}});
+  buyer.setWantedAfterOrders({{L"IRON", {0, 19}}});
+
+  const auto rows = TradeTaxUtils::buildTradeRows(appData);
+
+  REQUIRE(rows.size() == 1);
+  const auto& row = rows.front();
+  CHECK(row.saleAmount == 120);
+  CHECK(row.salePrice == 10);
+  CHECK(row.wantedAmount == 75);
+  CHECK(row.wantedPrice == 18);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Trades includes markets from settlements last seen in older reports", "[TradeTaxUtils][Trades]")
+{
+  reports.addPeriod(6, 10);
+  auto& seller = settlement(L"Old seller", 4, 5);
+  seller.setMonth(5);
+  seller.setYear(9);
+  seller.setForSale({{L"IRON", {120, 10}}});
+  auto& buyer = settlement(L"Old buyer", 6, 7);
+  buyer.setMonth(4);
+  buyer.setYear(8);
+  buyer.setWanted({{L"IRON", {75, 18}}});
+
+  const auto rows = TradeTaxUtils::buildTradeRows(appData);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.front().saleSettlement == L"Old seller");
+  CHECK(rows.front().wantedSettlement == L"Old buyer");
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Trades includes matching items even without a profitable price difference", "[TradeTaxUtils][Trades]")
+{
+  settlement(L"Seller", 4, 5).setForSale({{L"IRON", {120, 20}}});
+  settlement(L"Buyer", 6, 7).setWanted({{L"IRON", {75, 10}}});
+
+  const auto rows = TradeTaxUtils::buildTradeRows(appData);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.front().salePrice == 20);
+  CHECK(rows.front().wantedPrice == 10);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Trades ignores supply outside settlements", "[TradeTaxUtils][Trades]")
+{
+  regions.addRegion(4, 5, 1, 6, 10, 0, 0).setForSale({{L"IRON", {120, 10}}});
+  settlement(L"Buyer", 6, 7).setWanted({{L"IRON", {75, 18}}});
+
+  const auto rows = TradeTaxUtils::buildTradeRows(appData);
+
+  CHECK(rows.empty());
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Trades ignores demand outside settlements", "[TradeTaxUtils][Trades]")
+{
+  settlement(L"Seller", 4, 5).setForSale({{L"IRON", {120, 10}}});
+  regions.addRegion(6, 7, 1, 6, 10, 0, 0).setWanted({{L"IRON", {75, 18}}});
+
+  const auto rows = TradeTaxUtils::buildTradeRows(appData);
+
+  CHECK(rows.empty());
+}
 
 TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance pools post-command men and silver across a region", "[TradeTaxUtils][Maintenance]")
 {
@@ -525,6 +654,86 @@ TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance colors an exact balance red"
 
   REQUIRE(rows.size() == 1);
   CHECK(rows.at(0).severity == TradeTaxUtils::RowSeverity::Red);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance silver change includes growth after paying maintenance", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  Unit& unit = units.addUnit(1, 42, 4, 5, 1, 6, 10);
+  unit.setItems({{L"SILV", 100}});
+  unit.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 130}});
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).silverChange == 20);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance silver change is zero when income covers maintenance exactly", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  Unit& unit = units.addUnit(1, 42, 4, 5, 1, 6, 10);
+  unit.setItems({{L"SILV", 100}});
+  unit.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 110}});
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).silverChange == 0);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance silver can decrease even when the row has surplus funds", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  Unit& unit = units.addUnit(1, 42, 4, 5, 1, 6, 10);
+  unit.setItems({{L"SILV", 100}});
+  unit.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 105}});
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).silverChange == -5);
+  CHECK(rows.at(0).severity == TradeTaxUtils::RowSeverity::Green);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance silver change compares movement destinations with each region's reported stock", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  Unit& mover = units.addUnit(1, 42, 4, 5, 1, 6, 10, {L"MOVE N NE"});
+  mover.setItems({{L"SILV", 200}});
+  mover.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 200}});
+  Unit& originResident = units.addUnit(2, 42, 4, 5, 1, 6, 10);
+  originResident.setItems({{L"SILV", 50}});
+  originResident.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 50}});
+  Unit& destinationResident = units.addUnit(3, 42, 5, 2, 1, 6, 10);
+  destinationResident.setItems({{L"SILV", 40}});
+  destinationResident.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 40}});
+  movementRegion(4, 3);
+  movementRegion(5, 2);
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 2);
+  CHECK(rows.at(0).coordinates == L"(4,5)");
+  CHECK(rows.at(0).silverChange == -210);
+  CHECK(rows.at(1).coordinates == L"(5,2)");
+  CHECK(rows.at(1).silverChange == 180);
+}
+
+TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance silver change counts formed units only in the projected balance", "[TradeTaxUtils][Maintenance]")
+{
+  items.addManItem(L"PEAS");
+  Unit& origin = units.addUnit(1, 42, 4, 5, 1, 6, 10);
+  origin.setItems({{L"SILV", 100}});
+  origin.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 60}});
+  UnitNew& child = newUnits.addNewUnit(7, 4, 5, 1, 6, 10, 1);
+  child.setItems({{L"SILV", 40}});
+  child.setItemsAfterOrders({{L"PEAS", 1}, {L"SILV", 40}});
+
+  const auto rows = TradeTaxUtils::buildMaintenanceRows(appData, 10, 50);
+
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.at(0).silverChange == -20);
 }
 
 TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance colors a shortage red", "[TradeTaxUtils][Maintenance]")
@@ -912,6 +1121,7 @@ TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance totals do not overflow a 32-
 
   REQUIRE(rows.size() == 1);
   CHECK(rows.at(0).requiredSilver == 50000000000LL);
+  CHECK(rows.at(0).silverChange == -50000000000LL);
 }
 
 TEST_CASE_METHOD(TradeTaxUtilsFixture, "Maintenance rejects a nonpositive ordinary rate", "[TradeTaxUtils][Maintenance]")

@@ -48,6 +48,7 @@
 #include <QLineEdit>
 #include <QComboBox>
 #include <QMessageBox>
+#include <QInputDialog>
 
 #include <string>
 #include <vector>
@@ -273,10 +274,56 @@ void MapTabContentQt::showGiveToUnitDialog()
         const std::wstring giveLine = OrderBusinessLogic::buildGiveCommand(
             *appData_, selectedUnitNumber_, target, isNewRef, itemToken);
         appendOrderLineToOrdersEditor(giveLine);
+        saveOrdersToSelectedUnit();
         dlg.accept();
         return;
     });
 
     dlg.exec();
+}
+
+void MapTabContentQt::showGiveAllItemsDialog()
+{
+    const Unit* origin = appData_ && !selectedUnitIsNew_
+        ? appData_->unitRepository().findByNumber(selectedUnitNumber_) : nullptr;
+    if (!ordersEditor_ || ordersEditor_->isReadOnly() || !canEditOrdersForUnit(origin))
+    {
+        QMessageBox::critical(this, "Give all items", "Select a unit whose orders can be edited.");
+        return;
+    }
+
+    QInputDialog dialog(this);
+    dialog.setWindowTitle("Give all items");
+    dialog.setLabelText("Unit number:");
+    dialog.setOkButtonText("OK");
+    dialog.setCancelButtonText("Cancel");
+    while (dialog.exec() == QDialog::Accepted)
+    {
+        int targetNumber = 0;
+        const std::wstring text = StringUtils::trimWhitespace(dialog.textValue().toStdWString());
+        if (!OrderParsingUtils::tryParseIntStrict(text, targetNumber) || targetNumber <= 0)
+        {
+            QMessageBox::critical(this, "Give all items", "Enter a valid receiving unit number.");
+            continue;
+        }
+
+        origin = appData_->unitRepository().findByNumber(selectedUnitNumber_);
+        if (!origin)
+        {
+            QMessageBox::critical(this, "Give all items", "Origin unit not found.");
+            return;
+        }
+        const Unit* target = appData_->unitRepository().findByNumber(targetNumber);
+        const auto result = OrderBusinessLogic::buildGiveAllItemsCommands(
+            *origin, target, StringUtils::splitLines(ordersEditor_->toPlainText().toStdWString()));
+        if (!result.error.empty())
+        {
+            QMessageBox::critical(this, "Give all items", QString::fromStdWString(result.error));
+            continue;
+        }
+        appendOrderLineToOrdersEditor(StringUtils::joinLines(result.orders, L"\n"));
+        saveOrdersToSelectedUnit();
+        return;
+    }
 }
 

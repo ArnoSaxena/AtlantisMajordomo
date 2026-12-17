@@ -34,12 +34,14 @@
 #include "Data/Faction.hpp"
 #include "Data/Unit.hpp"
 #include "Function/OrderBusinessLogic.hpp"
+#include "Function/OrderParsingUtils.hpp"
 #include "Function/StringUtils.hpp"
 
 #include <commctrl.h>
 #include <windowsx.h>
 #include <algorithm>
 #include <cwctype>
+#include <exception>
 #include <map>
 #include <string>
 #include <vector>
@@ -163,6 +165,36 @@ bool FactionsTabContent::create(HWND parentWindow, HINSTANCE instance, AppData& 
   yearEdit_ = createEdit(parentWindow, instance);
   passwordLabel_ = createLabel(parentWindow, instance, L"Password");
   passwordEdit_ = createEdit(parentWindow, instance);
+  factionTypesLabel_ = createLabel(parentWindow, instance, L"Faction Types");
+  factionTypesList_ = CreateWindowExW(
+    WS_EX_CLIENTEDGE, WC_LISTVIEWW, nullptr,
+    WS_CHILD | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_EDITLABELS,
+    0, 0, 100, 120, parentWindow,
+    reinterpret_cast<HMENU>(static_cast<INT_PTR>(GUI::ControlIds::kFactionsTypesList)), instance, nullptr);
+  if (factionTypesList_)
+  {
+    ListView_SetExtendedListViewStyle(factionTypesList_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    WinSizingUtils::listViewApplyDensity(factionTypesList_, metrics, nullptr, nullptr);
+    LVCOLUMNW typeColumn {};
+    typeColumn.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+    typeColumn.pszText = const_cast<LPWSTR>(L"Value");
+    typeColumn.cx = WinSizingUtils::scalePx(80, metrics);
+    ListView_InsertColumn(factionTypesList_, 0, &typeColumn);
+    typeColumn.pszText = const_cast<LPWSTR>(L"Type");
+    typeColumn.cx = WinSizingUtils::scalePx(160, metrics);
+    typeColumn.iSubItem = 1;
+    ListView_InsertColumn(factionTypesList_, 1, &typeColumn);
+    // Native label editing targets column zero; display the editable value after the type.
+    const int columnOrder[] = { 1, 0 };
+    ListView_SetColumnOrderArray(factionTypesList_, 2, columnOrder);
+  }
+  factionTypesWarning_ = createLabel(parentWindow, instance, L"");
+  factionTypesSaveButton_ = CreateWindowExW(0, L"BUTTON", L"Save", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+    0, 0, 70, 22, parentWindow,
+    reinterpret_cast<HMENU>(static_cast<INT_PTR>(GUI::ControlIds::kFactionsTypesSaveButton)), instance, nullptr);
+  factionTypesResetButton_ = CreateWindowExW(0, L"BUTTON", L"Reset", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+    0, 0, 70, 22, parentWindow,
+    reinterpret_cast<HMENU>(static_cast<INT_PTR>(GUI::ControlIds::kFactionsTypesResetButton)), instance, nullptr);
 
   taxedTradedCurrentLabel_ = createLabel(parentWindow, instance, L"Taxed/Traded Regions Current");
   taxedTradedCurrentEdit_ = createEdit(parentWindow, instance);
@@ -272,6 +304,8 @@ bool FactionsTabContent::create(HWND parentWindow, HINSTANCE instance, AppData& 
 
   if (!factionNumberLabel_ || !factionNumberEdit_ || !factionNameLabel_ || !factionNameEdit_ || !mainFactionCheck_
       || !monthLabel_ || !monthEdit_ || !yearLabel_ || !yearEdit_ || !passwordLabel_ || !passwordEdit_
+      || !factionTypesLabel_ || !factionTypesList_ || !factionTypesWarning_
+      || !factionTypesSaveButton_ || !factionTypesResetButton_
       || !taxedTradedCurrentLabel_ || !taxedTradedCurrentEdit_ || !taxedTradedMaxLabel_ || !taxedTradedMaxEdit_
       || !quartermastersCurrentLabel_ || !quartermastersCurrentEdit_ || !quartermastersMaxLabel_ || !quartermastersMaxEdit_
       || !magesCurrentLabel_ || !magesCurrentEdit_ || !magesMaxLabel_ || !magesMaxEdit_
@@ -361,6 +395,20 @@ void FactionsTabContent::resize(const RECT& displayRect)
     placePair(monthLabel_, monthEdit_);
     placePair(yearLabel_, yearEdit_);
     placePair(passwordLabel_, passwordEdit_);
+    setCtrlPos(factionTypesLabel_, rightX, editorLogicalY - scrollPosition, editorWidth, labelHeight);
+    editorLogicalY += labelHeight + 2;
+    const int factionTypesHeight = WinSizingUtils::scalePx(120, metrics);
+    setCtrlPos(factionTypesList_, rightX, editorLogicalY - scrollPosition, editorWidth, factionTypesHeight);
+    ListView_SetColumnWidth(factionTypesList_, 1,
+      (std::max)(WinSizingUtils::scalePx(80, metrics), editorWidth - WinSizingUtils::scalePx(100, metrics)));
+    editorLogicalY += factionTypesHeight + lineGap;
+    setCtrlPos(factionTypesWarning_, rightX, editorLogicalY - scrollPosition, editorWidth, labelHeight * 2);
+    editorLogicalY += labelHeight * 2 + lineGap;
+    const int typeButtonWidth = WinSizingUtils::scalePx(70, metrics);
+    setCtrlPos(factionTypesSaveButton_, rightX, editorLogicalY - scrollPosition, typeButtonWidth, editHeight);
+    setCtrlPos(factionTypesResetButton_, rightX + typeButtonWidth + margin,
+      editorLogicalY - scrollPosition, typeButtonWidth, editHeight);
+    editorLogicalY += editHeight + lineGap;
     placePair(taxedTradedCurrentLabel_, taxedTradedCurrentEdit_);
     placePair(taxedTradedMaxLabel_, taxedTradedMaxEdit_);
     placePair(quartermastersCurrentLabel_, quartermastersCurrentEdit_);
@@ -438,6 +486,8 @@ void FactionsTabContent::setVisible(bool visible)
     monthLabel_, monthEdit_,
     yearLabel_, yearEdit_,
     passwordLabel_, passwordEdit_,
+    factionTypesLabel_, factionTypesList_, factionTypesWarning_,
+    factionTypesSaveButton_, factionTypesResetButton_,
     taxedTradedCurrentLabel_, taxedTradedCurrentEdit_,
     taxedTradedMaxLabel_, taxedTradedMaxEdit_,
     quartermastersCurrentLabel_, quartermastersCurrentEdit_,
@@ -494,6 +544,41 @@ bool FactionsTabContent::handleNotify(const NMHDR* hdr)
     return false;
   }
 
+  if (hdr->hwndFrom == factionTypesList_)
+  {
+    const Faction* faction = appData_->factionRepository().findByNumber(selectedFactionNumber_);
+    const bool editable = faction && faction->isMainFaction();
+    if (hdr->code == NM_DBLCLK)
+    {
+      const auto* activation = reinterpret_cast<const NMITEMACTIVATE*>(hdr);
+      if (editable && activation->iItem >= 0)
+        ListView_EditLabel(factionTypesList_, activation->iItem);
+      return true;
+    }
+    if (hdr->code == LVN_BEGINLABELEDITW)
+    {
+      notifyResult_ = editable ? FALSE : TRUE;
+      return true;
+    }
+    if (hdr->code == LVN_ENDLABELEDITW)
+    {
+      const auto* edited = reinterpret_cast<const NMLVDISPINFOW*>(hdr);
+      if (!editable || !edited->item.pszText)
+        return true;
+      int points = 0;
+      if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(edited->item.pszText), points)
+          || points < 0)
+      {
+        MessageBoxW(factionTypesList_, L"Values must be nonnegative integers.", L"Faction Types", MB_OK | MB_ICONWARNING);
+        return true;
+      }
+      const std::wstring text = std::to_wstring(points);
+      ListView_SetItemText(factionTypesList_, edited->item.iItem, 0, const_cast<LPWSTR>(text.c_str()));
+      updateFactionTypeWarning();
+      return true;
+    }
+  }
+
   if (hdr->idFrom == static_cast<UINT>(kAttitudesListControlId) && hdr->code == NM_RCLICK)
   {
     showAttitudeContextMenu();
@@ -520,6 +605,12 @@ bool FactionsTabContent::handleNotify(const NMHDR* hdr)
 
 bool FactionsTabContent::handleCommand(int commandId, int notificationCode)
 {
+  if (commandId == GUI::ControlIds::kFactionsTypesSaveButton
+      || commandId == GUI::ControlIds::kFactionsTypesResetButton)
+  {
+    saveFactionTypes(commandId == GUI::ControlIds::kFactionsTypesResetButton);
+    return true;
+  }
   if (commandId == kDefaultAttitudeComboId && notificationCode == CBN_SELCHANGE)
   {
     Faction* faction = appData_ ? appData_->factionRepository().findByNumber(selectedFactionNumber_) : nullptr;
@@ -572,6 +663,7 @@ bool FactionsTabContent::handleCommand(int commandId, int notificationCode)
         originalDeclaredAttitudesText_
       );
       updateAttitudesList(faction);
+      updateFactionTypes(faction);
     }
     return true;
   }
@@ -743,6 +835,7 @@ void FactionsTabContent::loadFactionToFields(const Faction* faction)
   SetWindowTextW(monthEdit_, std::to_wstring(faction->getMonth()).c_str());
   SetWindowTextW(yearEdit_, std::to_wstring(faction->getYear()).c_str());
   SetWindowTextW(passwordEdit_, faction->getPassword().c_str());
+  updateFactionTypes(faction);
 
   SetWindowTextW(taxedTradedCurrentEdit_, std::to_wstring(faction->getTaxedOrTradedRegionsCurrent()).c_str());
   SetWindowTextW(taxedTradedMaxEdit_, std::to_wstring(faction->getTaxedOrTradedRegionsMax()).c_str());
@@ -1138,6 +1231,7 @@ void FactionsTabContent::clearFields()
   SetWindowTextW(monthEdit_, L"");
   SetWindowTextW(yearEdit_, L"");
   SetWindowTextW(passwordEdit_, L"");
+  updateFactionTypes(nullptr);
 
   SetWindowTextW(taxedTradedCurrentEdit_, L"");
   SetWindowTextW(taxedTradedMaxEdit_, L"");
@@ -1223,4 +1317,135 @@ void FactionsTabContent::saveSelectedFaction()
   }
 
   refresh();
+}
+
+void FactionsTabContent::updateFactionTypes(const Faction* faction)
+{
+  ListView_DeleteAllItems(factionTypesList_);
+  SetWindowTextW(factionTypesWarning_, L"");
+  const bool editable = faction && faction->isMainFaction();
+  EnableWindow(factionTypesSaveButton_, editable && !faction->getFactionTypes().empty());
+  EnableWindow(factionTypesResetButton_, editable);
+  if (!faction)
+    return;
+
+  auto state = OrderBusinessLogic::getFactionTypeOrderState(appData_->unitRepository(), *faction);
+  std::wstring error = state.error;
+  std::string relocationError;
+  if (editable && !state.order.empty())
+  {
+    try
+    {
+      OrderBusinessLogic::setFactionTypeOrder(*appData_, *faction, state.order);
+    }
+    catch (const std::exception& exception)
+    {
+      relocationError = exception.what();
+    }
+  }
+  int row = 0;
+  for (const auto& [name, value] : state.values)
+  {
+    const std::wstring points = std::to_wstring(value);
+    LVITEMW item {};
+    item.mask = LVIF_TEXT;
+    item.iItem = row;
+    item.pszText = const_cast<LPWSTR>(points.c_str());
+    const int inserted = ListView_InsertItem(factionTypesList_, &item);
+    if (inserted >= 0)
+      ListView_SetItemText(factionTypesList_, inserted, 1, const_cast<LPWSTR>(name.c_str()));
+    ++row;
+  }
+  updateFactionTypeWarning();
+  if (!error.empty())
+    SetWindowTextW(factionTypesWarning_, error.c_str());
+  if (!relocationError.empty())
+    SetWindowTextA(factionTypesWarning_, relocationError.c_str());
+}
+
+void FactionsTabContent::updateFactionTypeWarning()
+{
+  long long total = 0;
+  for (int row = 0; row < ListView_GetItemCount(factionTypesList_); ++row)
+  {
+    wchar_t text[32] {};
+    ListView_GetItemText(factionTypesList_, row, 0, text, static_cast<int>(std::size(text)));
+    int value = 0;
+    if (!OrderParsingUtils::tryParseIntStrict(text, value) || value < 0)
+    {
+      SetWindowTextW(factionTypesWarning_, L"Values must be nonnegative integers.");
+      return;
+    }
+    total += value;
+  }
+  const int maximum = appData_->appConfig().getMaxFactionTypePoints();
+  const std::wstring warning = total > maximum
+    ? L"Warning: total " + std::to_wstring(total) + L" exceeds maximum " + std::to_wstring(maximum) + L"." : L"";
+  SetWindowTextW(factionTypesWarning_, warning.c_str());
+}
+
+void FactionsTabContent::saveFactionTypes(bool reset)
+{
+  Faction* faction = appData_->factionRepository().findByNumber(selectedFactionNumber_);
+  if (!faction || !faction->isMainFaction())
+    return;
+  std::wstring order;
+  if (!reset)
+  {
+    std::map<std::wstring, int> values;
+    long long total = 0;
+    for (int row = 0; row < ListView_GetItemCount(factionTypesList_); ++row)
+    {
+      wchar_t name[512] {};
+      wchar_t text[32] {};
+      ListView_GetItemText(factionTypesList_, row, 1, name, static_cast<int>(std::size(name)));
+      ListView_GetItemText(factionTypesList_, row, 0, text, static_cast<int>(std::size(text)));
+      int value = 0;
+      if (!OrderParsingUtils::tryParseIntStrict(text, value) || value < 0)
+      {
+        MessageBoxW(factionTypesList_, L"Values must be nonnegative integers.", L"Faction Types", MB_OK | MB_ICONWARNING);
+        return;
+      }
+      values[name] = value;
+      total += value;
+    }
+    int commandNumber = 0;
+    if (!OrderParsingUtils::tryParseIntStrict(StringUtils::trimWhitespace(WinGuiUtils::getWindowText(commandUnitEdit_)),
+                                             commandNumber) || commandNumber <= 0)
+    {
+      MessageBoxW(factionTypesList_, L"Select an existing faction command unit.", L"Faction Types", MB_OK | MB_ICONWARNING);
+      return;
+    }
+    const Unit* unit = appData_->unitRepository().findByNumber(commandNumber);
+    if (!unit || unit->getFactionNumber() != faction->getFactionNumber())
+    {
+      MessageBoxW(factionTypesList_, L"The command unit must belong to this faction.", L"Faction Types", MB_OK | MB_ICONWARNING);
+      return;
+    }
+    if (total > appData_->appConfig().getMaxFactionTypePoints())
+      MessageBoxW(factionTypesList_, L"The total exceeds Max faction type points. The order will still be saved.",
+                  L"Faction Types", MB_OK | MB_ICONWARNING);
+    try
+    {
+      order = OrderBusinessLogic::buildFactionTypeOrder(values);
+    }
+    catch (const std::exception& exception)
+    {
+      MessageBoxA(factionTypesList_, exception.what(), "Faction Types", MB_OK | MB_ICONWARNING);
+      return;
+    }
+    if (values == faction->getFactionTypes()
+        && OrderBusinessLogic::getFactionTypeOrderState(appData_->unitRepository(), *faction).order.empty())
+      order.clear();
+    faction->setCommandUnitNumber(commandNumber);
+  }
+  try
+  {
+    OrderBusinessLogic::setFactionTypeOrder(*appData_, *faction, order);
+    updateFactionTypes(faction);
+  }
+  catch (const std::exception& exception)
+  {
+    MessageBoxA(factionTypesList_, exception.what(), "Faction Types", MB_OK | MB_ICONWARNING);
+  }
 }

@@ -89,6 +89,7 @@ public:
   virtual int getCommandUnitNumber() const;
   virtual Attitude getDefaultAttitude() const;
   virtual const std::map<int, Attitude>& getDeclaredAttitudes() const;
+  virtual const std::map<std::wstring, int>& getFactionTypes() const;
 
   void setName(std::wstring name);
   void setMainFaction(bool mainFaction);
@@ -110,6 +111,7 @@ public:
   virtual void setDeclaredAttitude(int factionNumber, Attitude attitude);
   void removeDeclaredAttitude(int factionNumber);
   void clearDeclaredAttitudes();
+  virtual void setFactionTypes(std::map<std::wstring, int> types);
 
 private:
   int          factionNumber_ { 0 };
@@ -131,4 +133,5 @@ private:
   int          commandUnitNumber_ { 0 };
   Attitude     defaultAttitude_ { Attitude::Neutral };
   std::map<int, Attitude> declaredAttitudes_;
+  std::map<std::wstring, int> factionTypes_;
 };

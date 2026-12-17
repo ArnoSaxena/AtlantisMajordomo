@@ -33,6 +33,7 @@ class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QListWidget;
+class QLabel;
 class QPushButton;
 class QTableWidget;
 
@@ -47,6 +48,8 @@ class QTableWidget;
  * QComboBox, an unclaimed-silver read-only field, a command-unit row, and
  * a QTableWidget listing per-faction declared attitudes (right-click to
  * change each one, applied with the command-unit Save button).
+ * Faction types have editable values and separate Save/Reset buttons; report
+ * values remain unchanged while pending allocations are stored as orders.
  */
 class FactionsTabContentQt : public QWidget
 {
@@ -83,6 +86,9 @@ private:
     void saveAttitudeEdits();
     void clearFields();
     void saveSelectedFaction();
+    void updateFactionTypes(const Faction* faction);
+    void saveFactionTypes(bool reset);
+    void updateFactionTypeWarning();
 
     AppData*       appData_                  { nullptr };
 
@@ -96,6 +102,10 @@ private:
     QLineEdit*     monthEdit_               { nullptr };
     QLineEdit*     yearEdit_                { nullptr };
     QLineEdit*     passwordEdit_            { nullptr };
+    QTableWidget*  factionTypesTable_       { nullptr };
+    QPushButton*   factionTypesSaveButton_  { nullptr };
+    QPushButton*   factionTypesResetButton_ { nullptr };
+    QLabel*        factionTypesWarning_    { nullptr };
     QLineEdit*     taxedTradedCurrentEdit_   { nullptr };
     QLineEdit*     taxedTradedMaxEdit_       { nullptr };
     QLineEdit*     quartermastersCurrentEdit_ { nullptr };

@@ -37,6 +37,7 @@
 #include "Data/Structure.hpp"
 #include "GUI/Win32/ControlIds.hpp"
 #include "GUI/Win32/OrdersEditorUtils.hpp"
+#include "GUI/Win32/ResourceIds.hpp"
 #include "Function/AppDataUtils.hpp"
 #include "Function/CommandSimulationService.hpp"
 #include "Function/MapUtils.hpp"
@@ -56,10 +57,67 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include <windowsx.h>
 #include <fstream>
 #include <shellapi.h>
+
+namespace
+{
+struct GiveAllItemsDialogState
+{
+  AppData& appData;
+  int originUnitNumber;
+  HWND editor;
+  std::vector<std::wstring> orders;
+};
+
+INT_PTR CALLBACK giveAllItemsDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam)
+{
+  if (message == WM_INITDIALOG)
+  {
+    SetWindowLongPtrW(dialog, DWLP_USER, lParam);
+    return TRUE;
+  }
+  if (message == WM_COMMAND && LOWORD(wParam) == IDOK)
+  {
+    auto* state = reinterpret_cast<GiveAllItemsDialogState*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    const std::wstring text = StringUtils::trimWhitespace(
+      WinGuiUtils::getWindowText(GetDlgItem(dialog, IDC_GIVE_ALL_TARGET)));
+    int number = 0;
+    if (!OrderParsingUtils::tryParseIntStrict(text, number) || number <= 0)
+    {
+      MessageBoxW(dialog, L"Enter a valid receiving unit number.", L"Give all items", MB_OK | MB_ICONERROR);
+      return TRUE;
+    }
+
+    const Unit* origin = state->appData.unitRepository().findByNumber(state->originUnitNumber);
+    if (!origin)
+    {
+      MessageBoxW(dialog, L"Origin unit not found.", L"Give all items", MB_OK | MB_ICONERROR);
+      return TRUE;
+    }
+    const Unit* target = state->appData.unitRepository().findByNumber(number);
+    auto result = OrderBusinessLogic::buildGiveAllItemsCommands(
+      *origin, target, StringUtils::splitLines(WinGuiUtils::getWindowText(state->editor)));
+    if (!result.error.empty())
+    {
+      MessageBoxW(dialog, result.error.c_str(), L"Give all items", MB_OK | MB_ICONERROR);
+      return TRUE;
+    }
+    state->orders = std::move(result.orders);
+    EndDialog(dialog, IDOK);
+    return TRUE;
+  }
+  if ((message == WM_COMMAND && LOWORD(wParam) == IDCANCEL) || message == WM_CLOSE)
+  {
+    EndDialog(dialog, IDCANCEL);
+    return TRUE;
+  }
+  return FALSE;
+}
+}
 
 LRESULT CALLBACK MapTabContent::ordersEditorSubclassProc(HWND hwnd,
                                                           UINT msg,
@@ -76,7 +134,10 @@ LRESULT CALLBACK MapTabContent::ordersEditorSubclassProc(HWND hwnd,
 
   if (msg == WM_CONTEXTMENU)
   {
-    const UINT selected = OrdersEditorUtils::showOrdersEditorMenu(hwnd, lp);
+    const Unit* origin = self->appData_ && !self->selectedUnitIsNew_
+      ? self->appData_->unitRepository().findByNumber(self->selectedUnitNumber_) : nullptr;
+    const UINT selected = OrdersEditorUtils::showOrdersEditorMenu(
+      hwnd, lp, self->canEditOrdersForUnit(origin));
     switch (selected)
     {
       case OrdersEditorUtils::kOrdersUndoCmd:
@@ -125,6 +186,9 @@ LRESULT CALLBACK MapTabContent::ordersEditorSubclassProc(HWND hwnd,
         self->showGiveToUnitDialog(hwnd);
         break;
       }
+      case OrdersEditorUtils::kOrdersGiveAllItemsCmd:
+        self->showGiveAllItemsDialog(hwnd);
+        break;
       default:
         break;
     }
@@ -155,6 +219,32 @@ LRESULT CALLBACK MapTabContent::ordersEditorSubclassProc(HWND hwnd,
   }
 
   return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+void MapTabContent::showGiveAllItemsDialog(HWND parent)
+{
+  const Unit* origin = appData_ && !selectedUnitIsNew_
+    ? appData_->unitRepository().findByNumber(selectedUnitNumber_) : nullptr;
+  if (!canEditOrdersForUnit(origin))
+  {
+    MessageBoxW(parent, L"Select a unit whose orders can be edited.", L"Give all items", MB_OK | MB_ICONERROR);
+    return;
+  }
+
+  GiveAllItemsDialogState state { *appData_, selectedUnitNumber_, ordersEditor_, {} };
+  const INT_PTR result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_GIVE_ALL_ITEMS),
+                                         GetAncestor(parent, GA_ROOT), giveAllItemsDialogProc,
+                                         reinterpret_cast<LPARAM>(&state));
+  if (result == -1)
+  {
+    MessageBoxW(parent, L"Could not open the give all items dialog.", L"Give all items", MB_OK | MB_ICONERROR);
+    return;
+  }
+  if (result == IDOK)
+  {
+    appendOrderLineToOrdersEditor(StringUtils::joinLines(state.orders));
+    saveOrdersToSelectedUnit();
+  }
 }
 
 // Small modal dialog for inserting GIVE orders from the selected unit
@@ -371,6 +461,7 @@ void MapTabContent::handleGiveDialogAccept(HWND dlgHwnd)
   const std::wstring giveLine = OrderBusinessLogic::buildGiveCommand(
     *appData_, selectedUnitNumber_, targetUnit, isNewRef, itemToken);
   appendOrderLineToOrdersEditor(giveLine);
+  saveOrdersToSelectedUnit();
   return;
 }
 

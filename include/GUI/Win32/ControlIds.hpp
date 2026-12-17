@@ -61,6 +61,9 @@ constexpr int kFactionsSaveButton = 2602;
 constexpr int kFactionsDefaultAttitudeCombo = 2603;
 constexpr int kFactionsAttitudesList = 2604;
 constexpr int kFactionsCommandUnitSaveButton = 2605;
+constexpr int kFactionsTypesList = 2606;
+constexpr int kFactionsTypesSaveButton = 2607;
+constexpr int kFactionsTypesResetButton = 2608;
 
 constexpr int kBattlesDateCombo = 2701;
 constexpr int kBattlesList = 2702;
@@ -102,8 +105,9 @@ constexpr int kSettingsCreatureFactionNumberEdit = 5030;
 constexpr int kSettingsMaintenancePerManEdit = 5031;
 constexpr int kSettingsMaintenancePerLeaderEdit = 5032;
 constexpr int kSettingsMovementCostsTable = 5033;
+constexpr int kSettingsMaxFactionTypePointsEdit = 5034;
 
-constexpr std::array<int, 65> kAll = {
+constexpr std::array<int, 69> kAll = {
   kMainTabView,
   kReportsList,
   kReportsRemoveButton,
@@ -133,6 +137,9 @@ constexpr std::array<int, 65> kAll = {
   kFactionsDefaultAttitudeCombo,
   kFactionsAttitudesList,
   kFactionsCommandUnitSaveButton,
+  kFactionsTypesList,
+  kFactionsTypesSaveButton,
+  kFactionsTypesResetButton,
   kBattlesDateCombo,
   kBattlesList,
   kEventsList,
@@ -169,6 +176,7 @@ constexpr std::array<int, 65> kAll = {
   kSettingsMaintenancePerManEdit,
   kSettingsMaintenancePerLeaderEdit,
   kSettingsMovementCostsTable,
+  kSettingsMaxFactionTypePointsEdit,
 };
 
 constexpr bool hasDuplicateControlIds()

@@ -108,6 +108,8 @@ public:
 
   int getFactionNumber() const;
   const std::wstring& getFactionName() const;
+  const std::map<std::wstring, int>& getFactionTypes() const;
+  static bool tryParseFactionTypes(const std::wstring& suffix, std::map<std::wstring, int>& types);
   Faction* getFaction() const;
   int getFactionTaxedOrTradedRegionsCurrent() const;
   int getFactionTaxedOrTradedRegionsMax() const;
@@ -184,6 +186,7 @@ private:
   int                       year_ { 0 };
   int                       factionNumber_ { 0 };
   std::wstring              factionName_;
+  std::map<std::wstring, int> factionTypes_;
   Faction*                  faction_ { nullptr };
   int                       factionTaxedOrTradedRegionsCurrent_ { 0 };
   int                       factionTaxedOrTradedRegionsMax_ { 0 };

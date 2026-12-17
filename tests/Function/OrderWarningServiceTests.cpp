@@ -67,7 +67,6 @@ public:
   std::size_t size() const override { return 1; }
   const Faction& at(std::size_t) const override { return faction; }
 
-private:
   WarningFactionMock faction;
 };
 
@@ -125,6 +124,7 @@ private:
 class WarningItemRepositoryMock : public ItemRepository
 {
 public:
+  WarningItemRepositoryMock() { lizardmen.swimCapacity = 5; }
   void enableSwimming() { peasant.swimCapacity = 10; }
   void addShip(const std::wstring& token, bool flying)
   {
@@ -138,6 +138,7 @@ public:
     if (token == L"SILV") return &silver;
     if (token == L"LEAD") return &leader;
     if (token == L"PEAS") return &peasant;
+    if (token == L"LIZA") return &lizardmen;
     for (const auto& ship : ships)
       if (ship->getIdentifierToken() == token) return ship.get();
     return nullptr;
@@ -159,6 +160,27 @@ private:
   WarningItemMock silver;
   WarningItemMock leader { L"LEAD", L"leader", true };
   WarningItemMock peasant { L"PEAS", L"peasant", true };
+  WarningItemMock lizardmen { L"LIZA", L"lizardman", true };
+};
+
+class WarningStructInfoRepositoryMock : public StructInfoRepository
+{
+public:
+  void addShip(const std::wstring& type, const std::wstring& token)
+  {
+    entries.emplace_back(type, 0, 0, true, false);
+    entries.back().setItemIdentifierToken(token);
+  }
+  std::size_t size() const override { return entries.size(); }
+  const StructInfo& at(std::size_t index) const override { return entries.at(index); }
+  const StructInfo* findByType(const std::wstring& type) const override
+  {
+    for (const auto& entry : entries)
+      if (entry.getStructureType() == type) return &entry;
+    return nullptr;
+  }
+private:
+  std::vector<StructInfo> entries;
 };
 
 class WarningUnitMock : public Unit
@@ -247,6 +269,7 @@ private:
 class WarningSkillRepositoryMock : public SkillRepository
 {
 public:
+  void setCombatStudyCost(int cost) { combat.setStudyCost(cost); }
   const Skill* findByIdentifier(const std::wstring& token) const override
   {
     if (magicEnabled && token == L"FIRE") return &fire;
@@ -297,27 +320,59 @@ public:
   bool isFlying() const override { return false; }
 };
 
+class WarningCaravanseraiMock : public Structure
+{
+public:
+  explicit WarningCaravanseraiMock(int owner)
+    : Structure(owner, 10, 20, 1, L"Caravanserai", L"", false, 1, 1)
+  {
+    setOwnerUnitId(owner);
+  }
+};
+
+class WarningBuildingMock : public Structure
+{
+public:
+  WarningBuildingMock(int id, int owner, int x, int y, int z)
+    : Structure(id, x, y, z, L"Castle", L"", false, 1, 1)
+  {
+    setOwnerUnitId(owner);
+  }
+};
+
 class WarningStructureRepositoryMock : public StructureRepository
 {
 public:
+  void addBuilding(int id, int owner, int x = 10, int y = 20, int z = 1)
+  {
+    fleets.push_back(std::make_unique<WarningBuildingMock>(id, owner, x, y, z));
+  }
   void addFleet(int id, int owner, std::map<std::wstring, int> ships)
   {
     fleets.push_back(std::make_unique<WarningFleetMock>(id, owner, std::move(ships)));
   }
+  void addCaravanserai(int owner)
+  {
+    fleets.push_back(std::make_unique<WarningCaravanseraiMock>(owner));
+  }
+  std::size_t size() const override { return fleets.size(); }
+  const Structure& at(std::size_t index) const override { return *fleets.at(index); }
   const Structure* findByIdAndCoordinates(int id, int x, int y, int z) const override
   {
     for (const auto& fleet : fleets)
-      if (fleet->getStructureId() == id && x == 10 && y == 20 && z == 1) return fleet.get();
+      if (fleet->getStructureId() == id && fleet->getXCoordinate() == x &&
+          fleet->getYCoordinate() == y && fleet->getZCoordinate() == z) return fleet.get();
     return nullptr;
   }
   Structure* findByIdAndCoordinates(int id, int x, int y, int z) override
   {
     for (const auto& fleet : fleets)
-      if (fleet->getStructureId() == id && x == 10 && y == 20 && z == 1) return fleet.get();
+      if (fleet->getStructureId() == id && fleet->getXCoordinate() == x &&
+          fleet->getYCoordinate() == y && fleet->getZCoordinate() == z) return fleet.get();
     return nullptr;
   }
 private:
-  std::vector<std::unique_ptr<WarningFleetMock>> fleets;
+  std::vector<std::unique_ptr<Structure>> fleets;
 };
 
 class MovementWarningRegionMock : public Region
@@ -387,12 +442,20 @@ struct GiveTakeWarningFixture
   WarningEmptyRepositoryMock<BattleRepository> battles;
   WarningEmptyRepositoryMock<EventRepository> events;
   WarningStructureRepositoryMock structures;
-  WarningEmptyRepositoryMock<StructInfoRepository> structureInfo;
+  WarningStructInfoRepositoryMock structureInfo;
   WarningOrderRepositoryMock orders;
   AppData appData { AppData::Repositories {
     reports, factions, items, skills, regions, units, newUnits,
     battles, events, structures, structureInfo, orders
   } };
+
+  WarningUnitMock& addQuartermaster(int number, int x = 10)
+  {
+    auto& unit = units.addUnit(number, 1, x, 100);
+    unit.setSkills({ { L"QUAM", 30 } });
+    structures.addCaravanserai(number);
+    return unit;
+  }
 
   WarningUnitMock& addShipOwner(int number, int fleetId, std::map<std::wstring, int> ships)
   {
@@ -419,6 +482,208 @@ struct GiveTakeWarningFixture
     return std::find(warnings.begin(), warnings.end(), warning) != warnings.end();
   }
 };
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "FACTION over the configured point limit warns on the command unit", "[OrderWarnings][FactionTypes]")
+{
+  factions.faction.setCommandUnitNumber(100);
+  factions.faction.setFactionTypes({{L"Martial", 3}, {L"Magic", 2}});
+  appData.appConfig().setMaxFactionTypePoints(6);
+  auto& command = units.addUnit(100, 1, 10, 0);
+  auto& other = units.addUnit(200, 1, 10, 0);
+  command.setOrders({L"WORK"});
+  other.setOrders({L"FACTION martial 5 magic 2", L"WORK"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(command, L"FACTION: total faction type points 7 exceeds maximum 6."));
+  CHECK_FALSE(hasWarning(other, L"FACTION: total faction type points 7 exceeds maximum 6."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "FACTION exactly at the configured point limit has no allocation warning", "[OrderWarnings][FactionTypes]")
+{
+  factions.faction.setCommandUnitNumber(100);
+  factions.faction.setFactionTypes({{L"Martial", 3}, {L"Magic", 2}});
+  appData.appConfig().setMaxFactionTypePoints(5);
+  auto& command = units.addUnit(100, 1, 10, 0);
+  command.setOrders({L"FACTION martial 3 magic 2", L"WORK"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(command.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "Removing a FACTION order clears its point-limit warning", "[OrderWarnings][FactionTypes]")
+{
+  factions.faction.setCommandUnitNumber(100);
+  factions.faction.setFactionTypes({{L"Martial", 3}, {L"Magic", 2}});
+  auto& command = units.addUnit(100, 1, 10, 0);
+  command.setOrders({L"FACTION martial 5 magic 2", L"WORK"});
+  OrderWarningService::runForMainFaction(appData);
+  REQUIRE(hasWarning(command, L"FACTION: total faction type points 7 exceeds maximum 5."));
+  command.setOrders({L"WORK"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(command.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "PROMOTE permits a target entering the owner's structure", "[OrderWarnings][Promote]")
+{
+  structures.addBuilding(10, 100);
+  auto& owner = units.addUnit(100, 1, 10, 0);
+  owner.structureId = 10;
+  owner.setOrders({L"PROMOTE 102", L"WORK"});
+  auto& target = units.addUnit(102, 1, 10, 0);
+  target.setOrders({L"ENTER 10", L"WORK"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+  CHECK(target.getFutureStructureId() == 10);
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "PROMOTE permits a target moving into the owner's structure from another region", "[OrderWarnings][Promote]")
+{
+  structures.addBuilding(10, 100);
+  auto& owner = units.addUnit(100, 1, 10, 0);
+  owner.structureId = 10;
+  owner.setOrders({L"PROMOTE 102", L"WORK"});
+  auto& target = units.addUnit(102, 1, 10, 0);
+  target.setCoordinates(10, 22, 1);
+  target.setOrders({L"MOVE N IN 10"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+  CHECK(target.getFutureStructureId() == 10);
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "PROMOTE warns when the target leaves the owner's structure", "[OrderWarnings][Promote]")
+{
+  structures.addBuilding(10, 100);
+  auto& owner = units.addUnit(100, 1, 10, 0);
+  owner.structureId = 10;
+  owner.setOrders({L"PROMOTE 102", L"WORK"});
+  auto& target = units.addUnit(102, 1, 10, 0);
+  target.structureId = 10;
+  target.setOrders({L"LEAVE", L"WORK"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+  CHECK(target.getFutureStructureId() == 0);
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "PROMOTE warns when the target moves out of the owner's structure", "[OrderWarnings][Promote]")
+{
+  structures.addBuilding(10, 100);
+  auto& owner = units.addUnit(100, 1, 10, 0);
+  owner.structureId = 10;
+  owner.setOrders({L"PROMOTE 102", L"WORK"});
+  auto& target = units.addUnit(102, 1, 10, 0);
+  target.structureId = 10;
+  target.setOrders({L"MOVE N"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+  CHECK(target.getFutureStructureId() == 0);
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "PROMOTE warns when its issuer leaves the structure", "[OrderWarnings][Promote]")
+{
+  structures.addBuilding(10, 100);
+  auto& owner = units.addUnit(100, 1, 10, 0);
+  owner.structureId = 10;
+  owner.setOrders({L"PROMOTE 102", L"LEAVE", L"WORK"});
+  auto& target = units.addUnit(102, 1, 10, 0);
+  target.structureId = 10;
+  target.setOrders({L"WORK"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "PROMOTE distinguishes identical structure numbers in different destination regions", "[OrderWarnings][Promote]")
+{
+  structures.addBuilding(10, 100);
+  structures.addBuilding(10, 200, 10, 18);
+  auto& owner = units.addUnit(100, 1, 10, 0);
+  owner.structureId = 10;
+  owner.setOrders({L"PROMOTE 102", L"WORK"});
+  auto& target = units.addUnit(102, 1, 10, 0);
+  target.structureId = 10;
+  target.setOrders({L"MOVE N IN 10"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+  CHECK(target.getFutureStructureId() == 10);
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "PROMOTE warns when the target enters then moves out", "[OrderWarnings][Promote]")
+{
+  structures.addBuilding(10, 100);
+  auto& owner = units.addUnit(100, 1, 10, 0);
+  owner.structureId = 10;
+  owner.setOrders({L"PROMOTE 102", L"WORK"});
+  auto& target = units.addUnit(102, 1, 10, 0);
+  target.setOrders({L"ENTER 10", L"MOVE N"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+  CHECK(target.getFutureStructureId() == 0);
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "PROMOTE permits a target leaving then reentering the structure", "[OrderWarnings][Promote]")
+{
+  structures.addBuilding(10, 100);
+  auto& owner = units.addUnit(100, 1, 10, 0);
+  owner.structureId = 10;
+  owner.setOrders({L"PROMOTE 102", L"WORK"});
+  auto& target = units.addUnit(102, 1, 10, 0);
+  target.structureId = 10;
+  target.setOrders({L"LEAVE", L"ENTER 10", L"WORK"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+  CHECK(target.getFutureStructureId() == 10);
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "PROMOTE clears its departure warning after the target's movement order is removed", "[OrderWarnings][Promote]")
+{
+  structures.addBuilding(10, 100);
+  auto& owner = units.addUnit(100, 1, 10, 0);
+  owner.structureId = 10;
+  owner.setOrders({L"PROMOTE 102", L"WORK"});
+  auto& target = units.addUnit(102, 1, 10, 0);
+  target.structureId = 10;
+  target.setOrders({L"MOVE N"});
+  OrderWarningService::runForMainFaction(appData);
+  REQUIRE(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+  target.setOrders({L"WORK"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(owner, L"PROMOTE: target unit 102 is not in the same structure"));
+  CHECK(target.getFutureStructureId() == 10);
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE swimming LIZA to a FORM unit ignores legacy ship metadata", "[OrderWarnings][Fleet]")
+{
+  structureInfo.addShip(L"lizardman", L"LIZA");
+  auto& giver = units.addUnit(100, 1, 10, 0);
+  giver.setInventory({{L"LIZA", 2}});
+  newUnits.enabled = true;
+  giver.setOrders({L"FORM 7", L"WORK", L"END", L"GIVE NEW 7 1 LIZA", L"WORK"});
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(giver.getWarnings().empty());
 }
 
 TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warns when a flying ship joins a non-flying fleet", "[OrderWarnings][Fleet]")
@@ -620,6 +885,175 @@ TEST_CASE_METHOD(GiveTakeWarningFixture, "Movement warnings normalize a wrapped 
 
   CHECK(hasWarning(unit, L"Cannot MOVE/ADVANCE into water at (1,19,1): unit has no swimming capacity."));
   CHECK_FALSE(hasWarning(unit, L"Unknown region at (11,19,1); add region information."));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TRANSPORT warns when a quartermaster sends to a non-quartermaster", "[OrderWarnings][Transport]")
+{
+  auto& source = addQuartermaster(100);
+  units.addUnit(200, 1, 10, 0);
+  source.setOrders({ L"TRANSPORT 200 20 SILV", L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(source, L"TRANSPORT: target unit is not a quartermaster"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TRANSPORT accepts a non-quartermaster sending to a quartermaster", "[OrderWarnings][Transport]")
+{
+  auto& source = units.addUnit(100, 1, 10, 100);
+  addQuartermaster(200);
+  source.setOrders({ L"TRANSPORT 200 20 SILV", L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(source, L"TRANSPORT: target unit is not a quartermaster"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TRANSPORT accepts a quartermaster sending to another quartermaster", "[OrderWarnings][Transport]")
+{
+  auto& source = addQuartermaster(100);
+  addQuartermaster(200);
+  source.setOrders({ L"TRANSPORT 200 20 SILV", L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(source, L"TRANSPORT: target unit is not a quartermaster"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "DISTRIBUTE warns when issued by a non-quartermaster", "[OrderWarnings][Transport]")
+{
+  auto& source = units.addUnit(100, 1, 10, 100);
+  units.addUnit(200, 1, 10, 0);
+  source.setOrders({ L"DISTRIBUTE 200 20 SILV", L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(source, L"DISTRIBUTE: issuing unit is not a quartermaster"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "DISTRIBUTE warns when the destination is another quartermaster", "[OrderWarnings][Transport]")
+{
+  auto& source = addQuartermaster(100);
+  addQuartermaster(200);
+  source.setOrders({ L"DISTRIBUTE 200 20 SILV", L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(source, L"DISTRIBUTE: target unit is a quartermaster; use TRANSPORT"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "DISTRIBUTE accepts a quartermaster sending to a non-quartermaster", "[OrderWarnings][Transport]")
+{
+  auto& source = addQuartermaster(100);
+  units.addUnit(200, 1, 10, 0);
+  source.setOrders({ L"DISTRIBUTE 200 20 SILV", L"WORK" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(source, L"DISTRIBUTE: issuing unit is not a quartermaster"));
+  CHECK_FALSE(hasWarning(source, L"DISTRIBUTE: target unit is a quartermaster; use TRANSPORT"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TRANSPORT warns when directed to a non-quartermaster FORM unit", "[OrderWarnings][Transport]")
+{
+  auto& source = addQuartermaster(100);
+  source.setOrders({ L"FORM 7", L"END", L"TRANSPORT NEW 7 20 SILV", L"WORK" });
+  newUnits.enabled = true;
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(source, L"TRANSPORT: target NEW unit is not a quartermaster"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "DISTRIBUTE accepts a non-quartermaster FORM destination", "[OrderWarnings][Transport]")
+{
+  auto& source = addQuartermaster(100);
+  source.setOrders({ L"FORM 7", L"END", L"DISTRIBUTE NEW 7 20 SILV", L"WORK" });
+  newUnits.enabled = true;
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(source, L"DISTRIBUTE: issuing unit is not a quartermaster"));
+  CHECK_FALSE(hasWarning(source, L"DISTRIBUTE: target NEW unit is not a quartermaster"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "FORM DISTRIBUTE warns rather than borrowing the origin's quartermaster status", "[OrderWarnings][Transport]")
+{
+  auto& source = addQuartermaster(100);
+  units.addUnit(200, 1, 10, 0);
+  source.setOrders({ L"FORM 7", L"DISTRIBUTE 200 20 SILV", L"END", L"WORK" });
+  newUnits.enabled = true;
+
+  OrderWarningService::runForMainFaction(appData);
+
+  const auto* formed = newUnits.findByNumberAndCoordinates(7, 10, 20, 1);
+  REQUIRE(formed != nullptr);
+  CHECK(hasWarning(*formed, L"DISTRIBUTE: issuing unit is not a quartermaster"));
+  CHECK_FALSE(hasWarning(source, L"DISTRIBUTE: issuing unit is not a quartermaster"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TRANSPORT accepts two hexes across a reported map boundary", "[OrderWarnings][Transport]")
+{
+  auto& source = units.addUnit(100, 1, 39, 100);
+  auto& target = addQuartermaster(200, 0);
+  source.setCoordinates(39, 25, 1);
+  target.setCoordinates(0, 22, 1);
+  source.setOrders({ L"TRANSPORT 200 20 SILV", L"WORK" });
+  regions.addRegion(39, 25, L"plain").setRegionReport(
+    L"Exits:\n  Northeast : plain (0,24) in Province.\n");
+  regions.addRegion(0, 22, L"plain");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(source, L"TRANSPORT: target unit is out of range"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TRANSPORT still warns beyond two hexes on a wrapped map", "[OrderWarnings][Transport]")
+{
+  auto& source = units.addUnit(100, 1, 39, 100);
+  auto& target = addQuartermaster(200, 0);
+  source.setCoordinates(39, 25, 1);
+  target.setCoordinates(0, 20, 1);
+  source.setOrders({ L"TRANSPORT 200 20 SILV", L"WORK" });
+  regions.addRegion(39, 25, L"plain").setRegionReport(
+    L"Exits:\n  Northeast : plain (0,24) in Province.\n");
+  regions.addRegion(0, 20, L"plain");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(source, L"TRANSPORT: target unit is out of range"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TRANSPORT does not infer wrapping from observed coordinate bounds", "[OrderWarnings][Transport]")
+{
+  auto& source = units.addUnit(100, 1, 39, 100);
+  auto& target = addQuartermaster(200, 0);
+  source.setCoordinates(39, 25, 1);
+  target.setCoordinates(0, 22, 1);
+  source.setOrders({ L"TRANSPORT 200 20 SILV", L"WORK" });
+  regions.addRegion(39, 25, L"plain");
+  regions.addRegion(0, 22, L"plain");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(source, L"TRANSPORT: target unit is out of range"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "TRANSPORT ignores wrapped exits on a different map level", "[OrderWarnings][Transport]")
+{
+  auto& source = units.addUnit(100, 1, 39, 100);
+  auto& target = addQuartermaster(200, 0);
+  source.setCoordinates(39, 25, 1);
+  target.setCoordinates(0, 22, 1);
+  source.setOrders({ L"TRANSPORT 200 20 SILV", L"WORK" });
+  auto& otherLevel = regions.addRegion(39, 25, L"plain");
+  otherLevel.setZCoordinate(2);
+  otherLevel.setRegionReport(L"Exits:\n  Northeast : plain (0,24) in Province.\n");
+  regions.addRegion(0, 22, L"plain");
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(source, L"TRANSPORT: target unit is out of range"));
 }
 
 TEST_CASE_METHOD(GiveTakeWarningFixture, "ADVANCE warns about unknown destination movement cost", "[OrderWarnings][MovementCost]")
@@ -1203,6 +1637,45 @@ TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY accepts a described skill the un
   CHECK_FALSE(hasWarning(student, L"STUDY: syntax error: expected an exact skill token, got comb"));
 }
 
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY does not warn when starting below the skill limit and crossing its cap")
+{
+  skills.enabled = true;
+  skills.setCombatStudyCost(10);
+  Unit& student = units.addUnit(100, 1, 10, 100);
+  student.setSkills({ { L"COMB", 80 } });
+  student.setOrders({ L"STUDY COMB" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(student, L"skill limit exceeded for STUDY COMB"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY warns when already at the skill limit")
+{
+  skills.enabled = true;
+  skills.setCombatStudyCost(10);
+  Unit& student = units.addUnit(100, 1, 10, 100);
+  student.setSkills({ { L"COMB", 90 } });
+  student.setOrders({ L"STUDY COMB" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(student, L"skill limit exceeded for STUDY COMB"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY warns when already above the skill limit")
+{
+  skills.enabled = true;
+  skills.setCombatStudyCost(10);
+  Unit& student = units.addUnit(100, 1, 10, 100);
+  student.setSkills({ { L"COMB", 180 } });
+  student.setOrders({ L"STUDY COMB" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(student, L"skill limit exceeded for STUDY COMB"));
+}
+
 TEST_CASE_METHOD(GiveTakeWarningFixture, "STUDY rejects a prefix of a can-study token")
 {
   Unit& student = units.addUnit(100, 1, 10, 100);
@@ -1563,13 +2036,41 @@ TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE permits leaders to join a non-mag
   issuer.setInventory({ { L"LEAD", 2 } });
   auto& recipient = units.addUnit(2, 1, 10, 0);
   recipient.setInventory({ { L"LEAD", 1 } });
-  recipient.setSkills({ { L"COMB", 30 } });
+  recipient.setSkills({ { L"COMB", 60 } });
   skills.enabled = true;
   issuer.setOrders({ L"WORK", L"GIVE 2 1 LEAD" });
 
   OrderWarningService::runForMainFaction(appData);
 
   CHECK(issuer.getWarnings().empty());
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE warns when men reduce the recipient COMB below level 1")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"PEAS", 2 } });
+  auto& recipient = units.addUnit(2, 1, 10, 0);
+  recipient.setSkills({ { L"COMB", 60 } });
+  issuer.setOrders({ L"WORK", L"GIVE 2 2 PEAS" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK(hasWarning(issuer,
+                   L"GIVE: COMB would fall below level 1 in unit 2 (30 days per man item): GIVE 2 2 PEAS"));
+}
+
+TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE does not warn when the recipient retains 30 COMB days per man")
+{
+  auto& issuer = units.addUnit(1, 1, 10, 0);
+  issuer.setInventory({ { L"PEAS", 1 } });
+  auto& recipient = units.addUnit(2, 1, 10, 0);
+  recipient.setSkills({ { L"COMB", 60 } });
+  issuer.setOrders({ L"WORK", L"GIVE 2 1 PEAS" });
+
+  OrderWarningService::runForMainFaction(appData);
+
+  CHECK_FALSE(hasWarning(
+    issuer, L"GIVE: COMB would fall below level 1 in unit 2 (30 days per man item): GIVE 2 1 PEAS"));
 }
 
 TEST_CASE_METHOD(GiveTakeWarningFixture, "GIVE permits non-men items to a mage")

@@ -65,11 +65,13 @@ struct FactionMock : Faction
   int getCommandUnitNumber() const override { return command; }
   Attitude getDefaultAttitude() const override { return attitude; }
   const std::map<int, Attitude>& getDeclaredAttitudes() const override { return attitudes; }
+  const std::map<std::wstring, int>& getFactionTypes() const override { return factionTypes; }
   void setUnclaimedSilver(int value) override { unclaimed = value; }
   void setUnclaimedSilverAfterOrders(int value) override { unclaimedAfter = value; }
   void setCommandUnitNumber(int value) override { command = value; }
   void setDefaultAttitude(Attitude value) override { attitude = value; }
   void setDeclaredAttitude(int numberValue, Attitude value) override { attitudes[numberValue] = value; }
+  void setFactionTypes(std::map<std::wstring, int> value) override { factionTypes = std::move(value); }
 
   int number { 12 }, month { 8 }, year { 7 };
   std::wstring name { L"North" }, password { L"secret" };
@@ -79,6 +81,7 @@ struct FactionMock : Faction
   int unclaimed { 90 }, unclaimedAfter { 70 }, command { 123 };
   Attitude attitude { Attitude::Neutral };
   std::map<int, Attitude> attitudes;
+  std::map<std::wstring, int> factionTypes;
 };
 
 struct RegionMock : Region
@@ -924,6 +927,44 @@ TEST_CASE_METHOD(SerializerFixture, "DataSerializer writes declared faction atti
   faction.attitudes = {{ 13, Faction::Attitude::Friendly }, { 14, Faction::Attitude::Ally }};
   factions.entries = { &faction };
   CHECK(savedArray(L"factions").find(L"\"declaredAttitudes\": {\"13\": 3, \"14\": 4}") != std::wstring::npos);
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer saves faction types", "[DataSerializer][FactionTypes]")
+{
+  faction.factionTypes = {{L"Magic", 2}, {L"Martial", 3}};
+  factions.entries = { &faction };
+
+  CHECK(savedArray(L"factions").find(L"\"factionTypes\": {\"Magic\": 2, \"Martial\": 3}") != std::wstring::npos);
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer restores faction types without treating names as faction fields", "[DataSerializer][FactionTypes]")
+{
+  REQUIRE(load(LR"({"factions":[{"number":99,"month":7,"factionTypes":{"Magic":2,"month":3}}]})"));
+
+  const std::map<std::wstring, int> expected {{L"Magic", 2}, {L"month", 3}};
+  CHECK(faction.factionTypes == expected);
+  REQUIRE(factions.added.size() == 1);
+  CHECK(factions.added.at(0).month == 7);
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer round-trips mixed-case faction types with zero values", "[DataSerializer][FactionTypes]")
+{
+  const std::map<std::wstring, int> expected {{L"Magic", 0}, {L"Naval Power", 3}};
+  faction.factionTypes = expected;
+  factions.entries = { &faction };
+  REQUIRE(save());
+  const std::wstring saved = services.output.str();
+  faction.factionTypes.clear();
+
+  REQUIRE(load(saved));
+  CHECK(faction.factionTypes == expected);
+}
+
+TEST_CASE_METHOD(SerializerFixture, "DataSerializer loads older factions without types", "[DataSerializer][FactionTypes]")
+{
+  REQUIRE(load(LR"({"factions":[{"number":99,"name":"Old faction"}]})"));
+
+  CHECK(faction.factionTypes.empty());
 }
 
 TEST_CASE_METHOD(SerializerFixture, "DataSerializer saves region economy, exits, and escaped report text", "[DataSerializer]")

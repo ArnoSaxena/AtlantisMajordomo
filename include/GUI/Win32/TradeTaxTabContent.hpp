@@ -63,6 +63,7 @@ private:
     Tax,
     Resources,
     Maintenance,
+    Trades,
   };
 
   AppData* appData_ { nullptr };
@@ -72,6 +73,7 @@ private:
   HWND taxButton_ { nullptr };
   HWND resourcesButton_ { nullptr };
   HWND maintenanceButton_ { nullptr };
+  HWND tradesButton_ { nullptr };
   HWND list_ { nullptr };
   HWND reportSummary_ { nullptr };
   HWND reportUnitsLabel_ { nullptr };
@@ -83,6 +85,7 @@ private:
   std::function<void(int, int, int)> mapNavigationCallback_;
   std::function<void(const UnitSearchUtils::UnitSelectionTarget&)> unitNavigationCallback_;
   std::vector<TradeTaxUtils::RowSeverity> rowSeverities_;
+  std::vector<std::int64_t> rowSilverChanges_;
   std::vector<TradeTaxUtils::TaxingUnitRow> reportRows_;
 
   void updateButtonStates();
@@ -94,6 +97,7 @@ private:
   void populateTaxRows();
   void populateResourceRows();
   void populateMaintenanceRows();
+  void populateTradeRows();
   void setMode(Mode mode);
   bool drawModeButton(const DRAWITEMSTRUCT& drawItem) const;
   static LRESULT CALLBACK panelSubclassProc(HWND hwnd,

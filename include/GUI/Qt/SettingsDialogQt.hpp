@@ -89,6 +89,7 @@ private:
     QLineEdit*   creatureFactionNumberEdit_ { nullptr };
     QLineEdit*   maintenancePerManEdit_ { nullptr };
     QLineEdit*   maintenancePerLeaderEdit_ { nullptr };
+    QLineEdit*   maxFactionTypePointsEdit_ { nullptr };
     QLineEdit*   dataFilePathEdit_        { nullptr };
     QLineEdit*   reportFolderPathEdit_    { nullptr };
     QLineEdit*   mainFactionUnitColorEdit_{ nullptr };

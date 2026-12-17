@@ -104,6 +104,10 @@ SettingsDialogQt::SettingsDialogQt(AppData&   appData,
     maintenancePerLeaderEdit_->setFixedWidth(100);
     formLayout->addRow("LEAD maintenance (silver/month):", maintenancePerLeaderEdit_);
 
+    maxFactionTypePointsEdit_ = new QLineEdit(this);
+    maxFactionTypePointsEdit_->setFixedWidth(100);
+    formLayout->addRow("Max faction type points:", maxFactionTypePointsEdit_);
+
     // Data file path
     dataFilePathEdit_ = new QLineEdit(this);
     {
@@ -293,6 +297,8 @@ SettingsDialogQt::SettingsDialogQt(AppData&   appData,
         QString::number(appConfig_->getMaintenancePerMan()));
     maintenancePerLeaderEdit_->setText(
         QString::number(appConfig_->getMaintenancePerLeader()));
+    maxFactionTypePointsEdit_->setText(
+        QString::number(appConfig_->getMaxFactionTypePoints()));
 
     dataFilePathEdit_->setText(
         QString::fromStdWString(appConfig_->getDataFilePath()));
@@ -451,6 +457,15 @@ bool SettingsDialogQt::applySettings()
         return false;
     }
 
+    const int maxFactionTypePoints = maxFactionTypePointsEdit_->text().trimmed().toInt(&ok);
+    if (!ok || maxFactionTypePoints < 0)
+    {
+        QMessageBox::warning(this, "Invalid Value",
+            "Max faction type points must be a nonnegative integer.");
+        maxFactionTypePointsEdit_->setFocus();
+        return false;
+    }
+
     std::array<int, 3> mainFactionColor { 0, 0, 0 };
         if (mainFactionUnitColorEdit_ && !StringUtils::tryParseRgbColor(
             mainFactionUnitColorEdit_->text().toStdWString(), mainFactionColor))
@@ -514,6 +529,7 @@ bool SettingsDialogQt::applySettings()
     appConfig_->setCreatureFactionNumber(creatureFactionNumber);
     appConfig_->setMaintenancePerMan(maintenancePerMan);
     appConfig_->setMaintenancePerLeader(maintenancePerLeader);
+    appConfig_->setMaxFactionTypePoints(maxFactionTypePoints);
     for (const auto& [terrain, cost] : movementCosts)
     {
         appConfig_->setRegionMovementCost(terrain, cost);

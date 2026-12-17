@@ -41,6 +41,353 @@
 #include "Data/SkillRepository.hpp"
 #include "Data/StructInfoRepository.hpp"
 
+#include <utility>
+#include <memory>
+#include <stdexcept>
+
+namespace
+{
+class GiveAllItemsUnitMock : public Unit
+{
+public:
+  GiveAllItemsUnitMock(int number, int x, int y, int z, std::map<std::wstring, int> items = {})
+    : Unit(number, L"", 1, 0, x, y, z, {}, 0, 0, 0, 0, 0, {}, 1, 1),
+      number_(number), x_(x), y_(y), z_(z), items_(std::move(items)) {}
+
+  int getUnitNumber() const override { return number_; }
+  int getXCoordinate() const override { return x_; }
+  int getYCoordinate() const override { return y_; }
+  int getZCoordinate() const override { return z_; }
+  const std::map<std::wstring, int>& getItems() const override { return items_; }
+
+private:
+  int number_;
+  int x_;
+  int y_;
+  int z_;
+  std::map<std::wstring, int> items_;
+};
+
+class FactionTypeFactionMock : public Faction
+{
+public:
+  FactionTypeFactionMock() : Faction(1, L"Main", true)
+  {
+    setFactionTypes({{L"Magic", 2}, {L"Martial", 3}});
+    setCommandUnitNumber(42);
+  }
+};
+
+class FactionTypeUnitRepositoryMock : public UnitRepository
+{
+public:
+  GiveAllItemsUnitMock& addUnit(int number)
+  {
+    entries.push_back(std::make_unique<GiveAllItemsUnitMock>(number, 10, 20, 1));
+    return *entries.back();
+  }
+  std::size_t size() const override { return entries.size(); }
+  const Unit& at(std::size_t index) const override { return *entries.at(index); }
+  Unit* findByNumber(int number) override
+  {
+    for (const auto& unit : entries)
+      if (unit->getUnitNumber() == number)
+        return unit.get();
+    return nullptr;
+  }
+  const Unit* findByNumber(int number) const override
+  {
+    for (const auto& unit : entries)
+      if (unit->getUnitNumber() == number)
+        return unit.get();
+    return nullptr;
+  }
+private:
+  std::vector<std::unique_ptr<GiveAllItemsUnitMock>> entries;
+};
+
+struct FactionTypeOrderFixture
+{
+  FactionTypeFactionMock faction;
+  FactionTypeUnitRepositoryMock units;
+};
+
+template<typename Repository>
+class FactionTypeEmptyRepositoryMock : public Repository {};
+
+class FactionTypeFactionRepositoryMock : public FactionRepository
+{
+public:
+  explicit FactionTypeFactionRepositoryMock(Faction& faction) : faction_(faction) {}
+  int getMainFactionNumber() const override { return faction_.getFactionNumber(); }
+  std::size_t size() const override { return 1; }
+  const Faction& at(std::size_t) const override { return faction_; }
+  Faction* findByNumber(int number) override
+  {
+    return number == faction_.getFactionNumber() ? &faction_ : nullptr;
+  }
+  const Faction* findByNumber(int number) const override
+  {
+    return number == faction_.getFactionNumber() ? &faction_ : nullptr;
+  }
+private:
+  Faction& faction_;
+};
+
+class FactionTypeOrderRepositoryMock : public OrderRepository
+{
+public:
+  void addOrder(int number, bool, int, int, int, std::wstring, std::wstring line) override
+  {
+    saved[number].push_back(std::move(line));
+  }
+  std::map<int, std::vector<std::wstring>> saved;
+};
+
+struct FactionTypeOrderAppFixture : FactionTypeOrderFixture
+{
+  FactionTypeEmptyRepositoryMock<ReportRepository> reports;
+  FactionTypeFactionRepositoryMock factions { faction };
+  FactionTypeEmptyRepositoryMock<ItemRepository> items;
+  FactionTypeEmptyRepositoryMock<SkillRepository> skills;
+  FactionTypeEmptyRepositoryMock<RegionRepository> regions;
+  FactionTypeEmptyRepositoryMock<UnitNewRepository> newUnits;
+  FactionTypeEmptyRepositoryMock<BattleRepository> battles;
+  FactionTypeEmptyRepositoryMock<EventRepository> events;
+  FactionTypeEmptyRepositoryMock<StructureRepository> structures;
+  FactionTypeEmptyRepositoryMock<StructInfoRepository> structureInfo;
+  FactionTypeOrderRepositoryMock orders;
+  AppData appData { AppData::Repositories {
+    reports, factions, items, skills, regions, units, newUnits,
+    battles, events, structures, structureInfo, orders
+  } };
+};
+}
+
+TEST_CASE_METHOD(FactionTypeOrderAppFixture, "Saving unit orders moves the newly edited FACTION order and synchronizes both units", "[FactionTypes]")
+{
+  auto& command = units.addUnit(42);
+  auto& source = units.addUnit(43);
+  command.setOrders({L"FACTION magic 2 martial 3", L"WORK"});
+  source.setOrders({L"TAX", L"FACTION magic 4 martial 1"});
+
+  OrderBusinessLogic::syncOrderRepositoryForSavedUnit(appData, 43, false);
+
+  const std::vector<std::wstring> expectedCommand {L"FACTION magic 4 martial 1", L"WORK"};
+  const std::vector<std::wstring> expectedSource {L"TAX"};
+  CHECK(command.getOrders() == expectedCommand);
+  CHECK(source.getOrders() == expectedSource);
+  CHECK(orders.saved.at(42) == expectedCommand);
+  CHECK(orders.saved.at(43) == expectedSource);
+}
+
+TEST_CASE("FACTION builds an order with all dynamic types and zero values", "[FactionTypes]")
+{
+  const auto order = OrderBusinessLogic::buildFactionTypeOrder({{L"Magic", 0}, {L"Martial", 5}});
+  CHECK(order == L"FACTION magic 0 martial 5");
+}
+
+TEST_CASE("FACTION rejects negative point values", "[FactionTypes]")
+{
+  CHECK_THROWS_AS(OrderBusinessLogic::buildFactionTypeOrder({{L"Magic", -1}}), std::invalid_argument);
+}
+
+TEST_CASE("FACTION parses repeated mixed-case commands with comments", "[FactionTypes]")
+{
+  std::map<std::wstring, int> values;
+  REQUIRE(OrderBusinessLogic::parseFactionTypeOrder(L"@faction martial 3 MAGIC 2 ; allocation", values));
+  const std::map<std::wstring, int> expected {{L"MAGIC", 2}, {L"MARTIAL", 3}};
+  CHECK(values == expected);
+}
+
+TEST_CASE("FACTION rejects duplicate types ignoring case", "[FactionTypes]")
+{
+  std::map<std::wstring, int> values;
+  CHECK_FALSE(OrderBusinessLogic::parseFactionTypeOrder(L"FACTION magic 2 MAGIC 3", values));
+}
+
+TEST_CASE("FACTION rejects a missing point value", "[FactionTypes]")
+{
+  std::map<std::wstring, int> values;
+  CHECK_FALSE(OrderBusinessLogic::parseFactionTypeOrder(L"FACTION magic", values));
+}
+
+TEST_CASE_METHOD(FactionTypeOrderFixture, "Faction type editor starts from report values", "[FactionTypes]")
+{
+  units.addUnit(42).setOrders({L"WORK"});
+  const auto state = OrderBusinessLogic::getFactionTypeOrderState(units, faction);
+  CHECK(state.values == faction.getFactionTypes());
+  CHECK(state.order.empty());
+}
+
+TEST_CASE_METHOD(FactionTypeOrderFixture, "Faction type editor prefers the command unit allocation", "[FactionTypes]")
+{
+  units.addUnit(42).setOrders({L"FACTION martial 1 magic 4", L"WORK"});
+  units.addUnit(43).setOrders({L"FACTION martial 2 magic 3"});
+  const auto state = OrderBusinessLogic::getFactionTypeOrderState(units, faction);
+  const std::map<std::wstring, int> expected {{L"Magic", 4}, {L"Martial", 1}};
+  const std::map<std::wstring, int> reported {{L"Magic", 2}, {L"Martial", 3}};
+  CHECK(state.error.empty());
+  CHECK(state.values == expected);
+  CHECK(faction.getFactionTypes() == reported);
+}
+
+TEST_CASE_METHOD(FactionTypeOrderFixture, "Saving faction types consolidates orders before FORM blocks", "[FactionTypes]")
+{
+  auto& command = units.addUnit(42);
+  auto& other = units.addUnit(43);
+  command.setOrders({L"FORM 7", L"WORK", L"END", L"@FACTION magic 3 martial 2", L"WORK"});
+  other.setOrders({L"; FACTION magic 9", L"faction magic 1 martial 4", L"TAX", L"FACTION magic 4 martial 1"});
+
+  const auto changed = OrderBusinessLogic::rewriteFactionTypeOrder(units, faction, L"FACTION magic 0 martial 5");
+
+  const std::vector<std::wstring> expectedCommand {
+    L"FACTION magic 0 martial 5", L"FORM 7", L"WORK", L"END", L"WORK"
+  };
+  const std::vector<std::wstring> expectedOther {L"; FACTION magic 9", L"TAX"};
+  CHECK(changed.size() == 2);
+  CHECK(command.getOrders() == expectedCommand);
+  CHECK(other.getOrders() == expectedOther);
+}
+
+TEST_CASE_METHOD(FactionTypeOrderFixture, "Resetting faction types removes every pending allocation and restores report values", "[FactionTypes]")
+{
+  auto& command = units.addUnit(42);
+  auto& other = units.addUnit(43);
+  command.setOrders({L"FACTION magic 4 martial 1", L"WORK"});
+  other.setOrders({L"FORM 7", L"@faction magic 0 martial 5", L"END", L"TAX"});
+
+  OrderBusinessLogic::rewriteFactionTypeOrder(units, faction, L"");
+
+  const auto state = OrderBusinessLogic::getFactionTypeOrderState(units, faction);
+  const std::vector<std::wstring> expectedCommand {L"WORK"};
+  const std::vector<std::wstring> expectedOther {L"FORM 7", L"END", L"TAX"};
+  CHECK(state.values == faction.getFactionTypes());
+  CHECK(state.order.empty());
+  CHECK(command.getOrders() == expectedCommand);
+  CHECK(other.getOrders() == expectedOther);
+}
+
+TEST_CASE_METHOD(FactionTypeOrderFixture, "Changing the faction command unit moves the existing allocation", "[FactionTypes]")
+{
+  auto& original = units.addUnit(42);
+  auto& destination = units.addUnit(43);
+  original.setOrders({L"FACTION magic 4 martial 1", L"WORK"});
+  destination.setOrders({L"TAX"});
+  faction.setCommandUnitNumber(43);
+
+  const auto state = OrderBusinessLogic::getFactionTypeOrderState(units, faction);
+  OrderBusinessLogic::rewriteFactionTypeOrder(units, faction, state.order);
+
+  const std::vector<std::wstring> expectedOriginal {L"WORK"};
+  const std::vector<std::wstring> expectedDestination {L"FACTION magic 4 martial 1", L"TAX"};
+  CHECK(original.getOrders() == expectedOriginal);
+  CHECK(destination.getOrders() == expectedDestination);
+}
+
+TEST_CASE_METHOD(FactionTypeOrderFixture, "Saving faction types twice does not duplicate the order", "[FactionTypes]")
+{
+  auto& command = units.addUnit(42);
+  command.setOrders({L"WORK"});
+  OrderBusinessLogic::rewriteFactionTypeOrder(units, faction, L"FACTION magic 4 martial 1");
+  const auto changed = OrderBusinessLogic::rewriteFactionTypeOrder(units, faction, L"FACTION magic 4 martial 1");
+  const std::vector<std::wstring> expected {L"FACTION magic 4 martial 1", L"WORK"};
+  CHECK(changed.empty());
+  CHECK(command.getOrders() == expected);
+}
+
+TEST_CASE_METHOD(FactionTypeOrderFixture, "An unavailable faction command unit leaves orders unchanged", "[FactionTypes]")
+{
+  auto& other = units.addUnit(43);
+  const std::vector<std::wstring> original {L"FACTION magic 4 martial 1", L"WORK"};
+  other.setOrders(original);
+  CHECK_THROWS_AS(OrderBusinessLogic::rewriteFactionTypeOrder(units, faction, L"FACTION magic 3 martial 2"),
+                  std::runtime_error);
+  CHECK(other.getOrders() == original);
+}
+
+TEST_CASE_METHOD(FactionTypeOrderFixture, "Faction type editor reports malformed existing orders", "[FactionTypes]")
+{
+  units.addUnit(42).setOrders({L"FACTION magic -1 martial 6"});
+  const auto state = OrderBusinessLogic::getFactionTypeOrderState(units, faction);
+  CHECK_FALSE(state.error.empty());
+  CHECK(state.values == faction.getFactionTypes());
+}
+
+TEST_CASE("Give all items creates one order per positive inventory count")
+{
+  GiveAllItemsUnitMock origin(1, 10, 20, 1,
+                              {{L"HELF", 3}, {L"SILV", 20}, {L"STON", 6}, {L"WOOD", 0}});
+  GiveAllItemsUnitMock target(42, 10, 20, 1);
+  const auto result = OrderBusinessLogic::buildGiveAllItemsCommands(origin, &target, {L"WORK"});
+
+  const std::vector<std::wstring> expected {
+    L"GIVE 42 3 HELF", L"GIVE 42 20 SILV", L"GIVE 42 6 STON"
+  };
+  CHECK(result.error.empty());
+  CHECK(result.orders == expected);
+}
+
+TEST_CASE("Give all items rejects a missing target")
+{
+  GiveAllItemsUnitMock origin(1, 10, 20, 1, {{L"SILV", 20}});
+  const auto result = OrderBusinessLogic::buildGiveAllItemsCommands(origin, nullptr, {});
+
+  CHECK(result.error == L"Receiving unit not found.");
+  CHECK(result.orders.empty());
+}
+
+TEST_CASE("Give all items rejects a target in a different region")
+{
+  GiveAllItemsUnitMock origin(1, 10, 20, 1, {{L"SILV", 20}});
+  GiveAllItemsUnitMock target(42, 11, 20, 1);
+  const auto result = OrderBusinessLogic::buildGiveAllItemsCommands(origin, &target, {});
+
+  CHECK(result.error == L"Receiving unit is not in the same region.");
+  CHECK(result.orders.empty());
+}
+
+TEST_CASE("Give all items rejects a target on a different level")
+{
+  GiveAllItemsUnitMock origin(1, 10, 20, 1, {{L"SILV", 20}});
+  GiveAllItemsUnitMock target(42, 10, 20, 2);
+  const auto result = OrderBusinessLogic::buildGiveAllItemsCommands(origin, &target, {});
+
+  CHECK(result.error == L"Receiving unit is not in the same region.");
+  CHECK(result.orders.empty());
+}
+
+TEST_CASE("Give all items rejects an inventory without positive counts")
+{
+  GiveAllItemsUnitMock origin(1, 10, 20, 1, {{L"SILV", 0}});
+  GiveAllItemsUnitMock target(42, 10, 20, 1);
+  const auto result = OrderBusinessLogic::buildGiveAllItemsCommands(origin, &target, {});
+
+  CHECK(result.error == L"The selected unit has no items to give.");
+  CHECK(result.orders.empty());
+}
+
+TEST_CASE("Give all items rejects an unfinished FORM block")
+{
+  GiveAllItemsUnitMock origin(1, 10, 20, 1, {{L"SILV", 20}});
+  GiveAllItemsUnitMock target(42, 10, 20, 1);
+  const auto result = OrderBusinessLogic::buildGiveAllItemsCommands(origin, &target, {L"FORM 7", L"WORK"});
+
+  CHECK(result.error == L"Complete the open FORM block before adding orders.");
+  CHECK(result.orders.empty());
+}
+
+TEST_CASE("Give all items permits a completed FORM block")
+{
+  GiveAllItemsUnitMock origin(1, 10, 20, 1, {{L"SILV", 20}});
+  GiveAllItemsUnitMock target(42, 10, 20, 1);
+  const auto result = OrderBusinessLogic::buildGiveAllItemsCommands(origin, &target, {L"FORM 7", L"WORK", L"END"});
+
+  const std::vector<std::wstring> expected {L"GIVE 42 20 SILV"};
+  CHECK(result.error.empty());
+  CHECK(result.orders == expected);
+}
+
 struct OrderBusinessLogicFixture
 {
   BattleRepository battles;

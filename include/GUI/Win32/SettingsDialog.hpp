@@ -70,6 +70,7 @@ private:
   static constexpr int IDC_CREATURE_FACTION_NUMBER_EDIT = GUI::ControlIds::kSettingsCreatureFactionNumberEdit;
   static constexpr int IDC_MAINTENANCE_PER_MAN_EDIT = GUI::ControlIds::kSettingsMaintenancePerManEdit;
   static constexpr int IDC_MAINTENANCE_PER_LEADER_EDIT = GUI::ControlIds::kSettingsMaintenancePerLeaderEdit;
+  static constexpr int IDC_MAX_FACTION_TYPE_POINTS_EDIT = GUI::ControlIds::kSettingsMaxFactionTypePointsEdit;
   static constexpr int IDC_MOVEMENT_COSTS_TABLE = GUI::ControlIds::kSettingsMovementCostsTable;
   //static constexpr int IDC_FLYING_SHIPS_LIST = GUI::ControlIds::kSettingsFlyingShipsList;
   static constexpr int IDC_FULL_MONTH_ORDERS_LIST = GUI::ControlIds::kSettingsFullMonthOrdersList;
@@ -128,6 +129,8 @@ private:
   HWND creatureFactionNumberLabel_ { nullptr };
   HWND maintenancePerManEdit_ { nullptr };
   HWND maintenancePerLeaderEdit_ { nullptr };
+  HWND maxFactionTypePointsLabel_ { nullptr };
+  HWND maxFactionTypePointsEdit_ { nullptr };
   HWND movementCostsTable_ { nullptr };
   HWND dataFilePathEdit_ { nullptr };
   HWND reportFolderPathEdit_ { nullptr };

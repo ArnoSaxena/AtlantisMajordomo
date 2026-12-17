@@ -27,6 +27,7 @@
 #include <vector>
 
 class AppData;
+class UnitNew;
 
 namespace OrderItemTokenUtils
 {
@@ -40,6 +41,9 @@ namespace OrderItemTokenUtils
 
     // Collects the resolved item tokens referenced by a unit's PRODUCE/BUY/SELL/TRANSPORT/DISTRIBUTE orders.
     std::set<std::wstring> collectTouchedItemTokensForUnit(const AppData& appData,
-                                                           int unitNumber,
-                                                           bool isNewUnit);
+                                                           int unitNumber);
+
+    // FORM numbers are region-local; only collect orders at this new unit's coordinates.
+    std::set<std::wstring> collectTouchedItemTokensForUnit(const AppData& appData,
+                                                           const UnitNew& unitNew);
 }

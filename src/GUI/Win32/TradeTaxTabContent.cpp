@@ -44,6 +44,7 @@ constexpr int kResourcesButtonId = 12102;
 constexpr int kListId = 12103;
 constexpr int kReportUnitsListId = 12104;
 constexpr int kMaintenanceButtonId = 12105;
+constexpr int kTradesButtonId = 12106;
 constexpr UINT_PTR kPanelSubclassId = 1;
 constexpr int kToolbarHeight = 34;
 constexpr int kGap = 6;
@@ -81,14 +82,14 @@ COLORREF colorForSeverity(TradeTaxUtils::RowSeverity severity)
   }
 }
 
-std::wstring coordinatesAtRow(HWND list, int row)
+std::wstring coordinatesAtRow(HWND list, int row, int column = 0)
 {
   if (row < 0)
   {
     return {};
   }
   wchar_t coordinates[64] {};
-  ListView_GetItemText(list, row, 0, coordinates, static_cast<int>(std::size(coordinates)));
+  ListView_GetItemText(list, row, column, coordinates, static_cast<int>(std::size(coordinates)));
   return coordinates;
 }
 }
@@ -161,6 +162,11 @@ bool TradeTaxTabContent::create(HWND parentWindow, HINSTANCE instance, AppData& 
     instance,
     nullptr);
 
+  tradesButton_ = CreateWindowExW(
+    0, L"BUTTON", L"Trades", WS_CHILD | BS_OWNERDRAW,
+    0, 0, 100, WinSizingUtils::scalePx(28, metrics), panel_,
+    reinterpret_cast<HMENU>(static_cast<INT_PTR>(kTradesButtonId)), instance, nullptr);
+
   list_ = CreateWindowExW(
     WS_EX_CLIENTEDGE,
     WC_LISTVIEWW,
@@ -185,7 +191,7 @@ bool TradeTaxTabContent::create(HWND parentWindow, HINSTANCE instance, AppData& 
     0, 0, 100, 100, panel_,
     reinterpret_cast<HMENU>(static_cast<INT_PTR>(kReportUnitsListId)), instance, nullptr);
 
-  if (!summaryLabel_ || !taxButton_ || !resourcesButton_ || !maintenanceButton_ || !list_ ||
+  if (!summaryLabel_ || !taxButton_ || !resourcesButton_ || !maintenanceButton_ || !tradesButton_ || !list_ ||
       !reportSummary_ || !reportUnitsLabel_ || !reportUnitsList_)
   {
     return false;
@@ -233,11 +239,14 @@ void TradeTaxTabContent::layout()
   const int taxWidth = WinSizingUtils::scalePx(86, metrics);
   const int resourcesWidth = WinSizingUtils::scalePx(120, metrics);
   const int maintenanceWidth = WinSizingUtils::scalePx(145, metrics);
-  const int toolbarHeight = WinSizingUtils::scalePx(kToolbarHeight, metrics);
+  const int tradesWidth = WinSizingUtils::scalePx(100, metrics);
   const int summaryHeight = WinSizingUtils::scalePx(22, metrics);
   const int width = (std::max)(0, static_cast<int>(panelRect.right) - 2 * margin);
   const int height = (std::max)(0, static_cast<int>(panelRect.bottom) - 2 * margin);
   const int leftWidth = mode_ == Mode::Tax ? (std::max)(0, width - gap) / 2 : width;
+  const bool wrapTradesButton = taxWidth + resourcesWidth + maintenanceWidth + tradesWidth + 3 * gap > leftWidth;
+  const int toolbarHeight = WinSizingUtils::scalePx(kToolbarHeight, metrics)
+    + (wrapTradesButton ? buttonHeight + gap : 0);
 
   SetWindowPos(summaryLabel_, HWND_TOP,
                margin,
@@ -249,6 +258,10 @@ void TradeTaxTabContent::layout()
   SetWindowPos(resourcesButton_, HWND_TOP, margin + taxWidth + gap, margin + summaryHeight + gap, resourcesWidth, buttonHeight, SWP_NOACTIVATE);
   SetWindowPos(maintenanceButton_, HWND_TOP, margin + taxWidth + resourcesWidth + 2 * gap,
                margin + summaryHeight + gap, maintenanceWidth, buttonHeight, SWP_NOACTIVATE);
+  SetWindowPos(tradesButton_, HWND_TOP,
+               wrapTradesButton ? margin : margin + taxWidth + resourcesWidth + maintenanceWidth + 3 * gap,
+               margin + summaryHeight + gap + (wrapTradesButton ? buttonHeight + gap : 0),
+               tradesWidth, buttonHeight, SWP_NOACTIVATE);
   SetWindowPos(list_, HWND_TOP,
                margin,
                margin + summaryHeight + gap + toolbarHeight,
@@ -294,6 +307,10 @@ void TradeTaxTabContent::setVisible(bool visible)
   {
     ShowWindow(maintenanceButton_, showCommand);
   }
+  if (tradesButton_)
+  {
+    ShowWindow(tradesButton_, showCommand);
+  }
   if (list_)
   {
     ShowWindow(list_, showCommand);
@@ -332,6 +349,12 @@ bool TradeTaxTabContent::handleCommand(int commandId, int notificationCode)
   if (commandId == kMaintenanceButtonId)
   {
     setMode(Mode::Maintenance);
+    return true;
+  }
+
+  if (commandId == kTradesButtonId)
+  {
+    setMode(Mode::Trades);
     return true;
   }
 
@@ -383,7 +406,8 @@ bool TradeTaxTabContent::handleNotify(const NMHDR* hdr)
       int x = 0;
       int y = 0;
       int z = 1;
-      if (MapUtils::tryParseCoordinates(coordinatesAtRow(list_, itemActivate->iItem), x, y, z))
+      const int coordinateColumn = mode_ == Mode::Trades ? (itemActivate->iSubItem >= 5 ? 6 : 2) : 0;
+      if (MapUtils::tryParseCoordinates(coordinatesAtRow(list_, itemActivate->iItem, coordinateColumn), x, y, z))
       {
         mapNavigationCallback_(x, y, z);
       }
@@ -410,6 +434,19 @@ bool TradeTaxTabContent::handleNotify(const NMHDR* hdr)
     {
       customDraw->clrTextBk = colorForSeverity(rowSeverities_[row]);
     }
+    notifyResult_ = mode_ == Mode::Maintenance ? CDRF_NOTIFYSUBITEMDRAW : CDRF_DODEFAULT;
+    return true;
+  }
+
+  if (mode_ == Mode::Maintenance &&
+      customDraw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM))
+  {
+    const std::size_t row = static_cast<std::size_t>(customDraw->nmcd.dwItemSpec);
+    if (row < rowSeverities_.size())
+      customDraw->clrTextBk = colorForSeverity(rowSeverities_[row]);
+    customDraw->clrText = GetSysColor(COLOR_WINDOWTEXT);
+    if (customDraw->iSubItem == 3 && row < rowSilverChanges_.size())
+      customDraw->clrText = rowSilverChanges_[row] < 0 ? RGB(255, 0, 0) : RGB(0, 0, 0);
     notifyResult_ = CDRF_DODEFAULT;
     return true;
   }
@@ -420,7 +457,7 @@ bool TradeTaxTabContent::handleNotify(const NMHDR* hdr)
 bool TradeTaxTabContent::handleDrawItem(const DRAWITEMSTRUCT* drawItem)
 {
   if (!drawItem || (drawItem->CtlID != kTaxButtonId && drawItem->CtlID != kResourcesButtonId &&
-                    drawItem->CtlID != kMaintenanceButtonId))
+                    drawItem->CtlID != kMaintenanceButtonId && drawItem->CtlID != kTradesButtonId))
   {
     return false;
   }
@@ -458,6 +495,10 @@ void TradeTaxTabContent::updateButtonStates()
   {
     InvalidateRect(maintenanceButton_, nullptr, TRUE);
   }
+  if (tradesButton_)
+  {
+    InvalidateRect(tradesButton_, nullptr, TRUE);
+  }
 }
 
 void TradeTaxTabContent::updateSummaryLabel()
@@ -470,6 +511,11 @@ void TradeTaxTabContent::updateSummaryLabel()
   if (mode_ == Mode::Maintenance)
   {
     SetWindowTextW(summaryLabel_, L"Maintenance: pooled silver after movement (unknown costs: 1)");
+    return;
+  }
+  if (mode_ == Mode::Trades)
+  {
+    SetWindowTextW(summaryLabel_, L"Trades: matching reported settlement markets");
     return;
   }
 
@@ -517,10 +563,22 @@ void TradeTaxTabContent::updateListColumns()
         { L"max amount", WinSizingUtils::scalePx(130, metrics) },
         { L"after com", WinSizingUtils::scalePx(130, metrics) }
       }
+    : mode_ == Mode::Trades ? std::vector<Column>{
+        { L"item", WinSizingUtils::scalePx(90, metrics) },
+        { L"for sale settlement", WinSizingUtils::scalePx(180, metrics) },
+        { L"for sale coordinates", WinSizingUtils::scalePx(150, metrics) },
+        { L"for sale amount", WinSizingUtils::scalePx(120, metrics) },
+        { L"for sale price", WinSizingUtils::scalePx(110, metrics) },
+        { L"wanted settlement", WinSizingUtils::scalePx(180, metrics) },
+        { L"wanted coordinates", WinSizingUtils::scalePx(150, metrics) },
+        { L"wanted amount", WinSizingUtils::scalePx(120, metrics) },
+        { L"wanted price", WinSizingUtils::scalePx(110, metrics) }
+      }
     : std::vector<Column>{
         { L"coordinates", WinSizingUtils::scalePx(130, metrics) },
         { L"maintenance needed", WinSizingUtils::scalePx(170, metrics) },
-        { L"available silver", WinSizingUtils::scalePx(150, metrics) }
+        { L"available silver", WinSizingUtils::scalePx(150, metrics) },
+        { L"silver change", WinSizingUtils::scalePx(150, metrics) }
       };
 
   for (int index = 0; index < static_cast<int>(columns.size()); ++index)
@@ -546,6 +604,7 @@ void TradeTaxTabContent::updateListRows(bool preserveSelection)
   updatingRows_ = true;
   SendMessageW(list_, LVM_DELETEALLITEMS, 0, 0);
   rowSeverities_.clear();
+  rowSilverChanges_.clear();
 
   if (!appData_)
   {
@@ -561,6 +620,10 @@ void TradeTaxTabContent::updateListRows(bool preserveSelection)
   else if (mode_ == Mode::Resources)
   {
     populateResourceRows();
+  }
+  else if (mode_ == Mode::Trades)
+  {
+    populateTradeRows();
   }
   else
   {
@@ -686,9 +749,44 @@ void TradeTaxTabContent::populateMaintenanceRows()
 
     const auto required = std::to_wstring(row.requiredSilver);
     const auto available = std::to_wstring(row.availableSilver);
+    const auto change = std::to_wstring(row.silverChange);
     ListView_SetItemText(list_, itemIndex, 1, const_cast<LPWSTR>(required.c_str()));
     ListView_SetItemText(list_, itemIndex, 2, const_cast<LPWSTR>(available.c_str()));
+    ListView_SetItemText(list_, itemIndex, 3, const_cast<LPWSTR>(change.c_str()));
     rowSeverities_.push_back(row.severity);
+    rowSilverChanges_.push_back(row.silverChange);
+  }
+}
+
+void TradeTaxTabContent::populateTradeRows()
+{
+  const auto rows = TradeTaxUtils::buildTradeRows(*appData_);
+  for (const auto& row : rows)
+  {
+    const std::array<std::wstring, 9> cells {
+      row.itemToken, row.saleSettlement, row.saleCoordinates,
+      std::to_wstring(row.saleAmount), std::to_wstring(row.salePrice),
+      row.wantedSettlement, row.wantedCoordinates,
+      std::to_wstring(row.wantedAmount), std::to_wstring(row.wantedPrice)
+    };
+    LVITEMW item {};
+    item.mask = LVIF_TEXT;
+    item.iItem = ListView_GetItemCount(list_);
+    item.pszText = const_cast<LPWSTR>(cells.front().c_str());
+    item.iItem = ListView_InsertItem(list_, &item);
+    bool displayed = item.iItem >= 0;
+    for (int column = 1; displayed && column < static_cast<int>(cells.size()); ++column)
+    {
+      item.iSubItem = column;
+      item.pszText = const_cast<LPWSTR>(cells.at(static_cast<std::size_t>(column)).c_str());
+      displayed = ListView_SetItem(list_, &item) != FALSE;
+    }
+    if (!displayed)
+    {
+      ListView_DeleteAllItems(list_);
+      MessageBoxW(panel_, L"Unable to display the trades list.", L"Trades", MB_OK | MB_ICONERROR);
+      return;
+    }
   }
 }
 
@@ -712,7 +810,8 @@ bool TradeTaxTabContent::drawModeButton(const DRAWITEMSTRUCT& drawItem) const
 {
   const bool selected = (drawItem.CtlID == kTaxButtonId && mode_ == Mode::Tax)
     || (drawItem.CtlID == kResourcesButtonId && mode_ == Mode::Resources)
-    || (drawItem.CtlID == kMaintenanceButtonId && mode_ == Mode::Maintenance);
+    || (drawItem.CtlID == kMaintenanceButtonId && mode_ == Mode::Maintenance)
+    || (drawItem.CtlID == kTradesButtonId && mode_ == Mode::Trades);
 
   const COLORREF backgroundColor = selected ? kSelectedButtonBackgroundColor : GetSysColor(COLOR_BTNFACE);
   const COLORREF textColor = selected ? kSelectedButtonTextColor : GetSysColor(COLOR_BTNTEXT);

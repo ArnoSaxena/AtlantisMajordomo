@@ -430,6 +430,63 @@ int resolveResourceAmount(const std::map<std::wstring, int>& resources,
 
 namespace TradeTaxUtils
 {
+std::vector<TradeRow> buildTradeRows(const AppData& appData)
+{
+  struct WantedOffer
+  {
+    const Region* region;
+    int amount;
+    int price;
+  };
+  std::map<std::wstring, std::vector<WantedOffer>> wantedByToken;
+  const auto& regions = appData.regionRepository();
+  for (std::size_t index = 0; index < regions.size(); ++index)
+  {
+    const Region& region = regions.at(index);
+    if (!region.getContainsSettlement())
+      continue;
+
+    for (const auto& [token, market] : region.getWanted())
+      wantedByToken[StringUtils::normalizeToken(token)].push_back({&region, market.first, market.second});
+  }
+
+  std::vector<TradeRow> rows;
+  for (std::size_t index = 0; index < regions.size(); ++index)
+  {
+    const Region& seller = regions.at(index);
+    if (!seller.getContainsSettlement())
+      continue;
+
+    for (const auto& [token, market] : seller.getForSale())
+    {
+      const auto itemToken = StringUtils::normalizeToken(token);
+      const auto wanted = wantedByToken.find(itemToken);
+      if (wanted == wantedByToken.end())
+        continue;
+
+      for (const auto& offer : wanted->second)
+      {
+        const Region& buyer = *offer.region;
+        rows.push_back({
+          itemToken,
+          seller.getSettlementName(),
+          MapUtils::formatCoordinates(seller.getXCoordinate(), seller.getYCoordinate(), seller.getZCoordinate()),
+          market.first, market.second,
+          buyer.getSettlementName(),
+          MapUtils::formatCoordinates(buyer.getXCoordinate(), buyer.getYCoordinate(), buyer.getZCoordinate()),
+          offer.amount, offer.price
+        });
+      }
+    }
+  }
+  std::sort(rows.begin(), rows.end(), [](const TradeRow& left, const TradeRow& right)
+  {
+    return std::tie(left.itemToken, left.saleCoordinates, left.wantedCoordinates) <
+           std::tie(right.itemToken, right.saleCoordinates, right.wantedCoordinates);
+  });
+  return rows;
+}
+
 std::vector<MaintenanceRow> buildMaintenanceRows(const AppData& appData,
                                                 int maintenancePerMan,
                                                 int maintenancePerLeader)
@@ -453,6 +510,7 @@ std::vector<MaintenanceRow> buildMaintenanceRows(const AppData& appData,
   }
 
   std::map<RegionKey, MaintenanceRow> totals;
+  std::map<RegionKey, std::int64_t> reportedSilver;
   MaintenanceMovementProjection movement(appData);
   const auto addUnit = [&](const auto& unit, const std::vector<std::wstring>& originOrders, int newUnitNumber)
   {
@@ -485,6 +543,14 @@ std::vector<MaintenanceRow> buildMaintenanceRows(const AppData& appData,
     if (unit.getFactionNumber() == mainFactionNumber &&
         isCurrentPeriod(unit.getMonth(), unit.getYear(), hasLatestPeriod, latestMonth, latestYear))
     {
+      const RegionKey reportedRegion {
+        unit.getXCoordinate(), unit.getYCoordinate(), unit.getZCoordinate()
+      };
+      for (const auto& [token, count] : unit.getItems())
+      {
+        if (StringUtils::normalizeToken(token) == L"SILV")
+          reportedSilver[reportedRegion] += count;
+      }
       addUnit(unit, unit.getOrders(), 0);
     }
   }
@@ -504,6 +570,7 @@ std::vector<MaintenanceRow> buildMaintenanceRows(const AppData& appData,
   for (auto& [key, row] : totals)
   {
     row.coordinates = MapUtils::formatCoordinates(key.x, key.y, key.z);
+    row.silverChange = row.availableSilver - row.requiredSilver - reportedSilver[key];
     row.severity = row.availableSilver > row.requiredSilver ? RowSeverity::Green : RowSeverity::Red;
     rows.push_back(std::move(row));
   }

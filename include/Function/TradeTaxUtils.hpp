@@ -58,11 +58,25 @@ struct ResourceRow
   RowSeverity severity { RowSeverity::Green };
 };
 
+struct TradeRow
+{
+  std::wstring itemToken;
+  std::wstring saleSettlement;
+  std::wstring saleCoordinates;
+  int saleAmount { 0 };
+  int salePrice { 0 };
+  std::wstring wantedSettlement;
+  std::wstring wantedCoordinates;
+  int wantedAmount { 0 };
+  int wantedPrice { 0 };
+};
+
 struct MaintenanceRow
 {
   std::wstring coordinates;
   std::int64_t requiredSilver { 0 };
   std::int64_t availableSilver { 0 };
+  std::int64_t silverChange { 0 };
   RowSeverity severity { RowSeverity::Red };
 };
 
@@ -83,7 +97,10 @@ struct TaxReport
 
 std::vector<TaxRow> buildTaxRows(const AppData& appData);
 std::vector<ResourceRow> buildResourceRows(const AppData& appData);
+// Matches all reported settlement markets, without filtering by report date or profit.
+std::vector<TradeRow> buildTradeRows(const AppData& appData);
 // Uses projected movement destinations and after-orders inventories; silver is pooled per region.
+// Silver change subtracts maintenance and the region's reported silver from available silver.
 // Unknown movement costs are estimated at 1; passengers follow their sailing fleet owner.
 std::vector<MaintenanceRow> buildMaintenanceRows(const AppData& appData,
                                                 int maintenancePerMan,

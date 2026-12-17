@@ -198,6 +198,10 @@ bool ReportRepository::addFromFile(const std::wstring& filePath,
 
       if (isLater || isSamePeriod)
       {
+        if (!report.getFactionTypes().empty())
+        {
+          existing->setFactionTypes(report.getFactionTypes());
+        }
         existing->setTaxedOrTradedRegionsCurrent(taxedOrTradedRegionsCurrent);
         existing->setTaxedOrTradedRegionsMax(taxedOrTradedRegionsMax);
         existing->setQuartermastersCurrent(quartermastersCurrent);
@@ -242,6 +246,10 @@ bool ReportRepository::addFromFile(const std::wstring& filePath,
                             defaultAttitude,
                             std::move(declaredAttitudes),
                             unclaimedSilver);
+      if (Faction* added = factionRepository.findByNumber(factionNum))
+      {
+        added->setFactionTypes(report.getFactionTypes());
+      }
     }
 
     // Resolve and store a stable pointer to the faction entry.

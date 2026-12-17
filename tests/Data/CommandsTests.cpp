@@ -109,6 +109,7 @@ struct RegionMock : Region
   const Counts& getResources() const override { return resources; }
   const Market& getForSale() const override { return forSale; }
   const Market& getWanted() const override { return wanted; }
+  const std::wstring& getRegionReport() const override { return report; }
 
   int x { 0 };
   int y { 0 };
@@ -122,6 +123,7 @@ struct RegionMock : Region
   Counts resources;
   Market forSale;
   Market wanted;
+  std::wstring report;
 };
 
 struct ItemMock : Item
@@ -288,7 +290,7 @@ struct ReportRepositoryMock : RepositoryMock<ReportRepository>
   int latestYear { 7 };
 };
 
-struct RegionRepositoryMock : RepositoryMock<RegionRepository>
+struct RegionRepositoryMock : EntityRepositoryMock<RegionRepository, Region>
 {
   const Region* findByCoordinates(int, int, int) const override { return exact; }
   const Region* findByCoordinates(int, int) const override { return fallback; }
@@ -365,9 +367,11 @@ struct CommandsFixture
 
   void useOther() { units.entries.push_back(&other); }
   void useNew() { newUnits.entries.push_back(&newUnit); }
-  void qualifyTransport()
+  void qualifyTransport(int unitNumber = 1)
   {
-    unit.skillDays[L"QUAM"] = 30;
+    UnitMock& quartermaster = unitNumber == 1 ? unit : other;
+    quartermaster.skillDays[L"QUAM"] = 30;
+    structure.owner = unitNumber;
     structures.entries = { &structure };
   }
 
@@ -1574,9 +1578,47 @@ TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT can reach a neighboring re
 {
   useOther();
   other.x = 2;
-  qualifyTransport();
+  qualifyTransport(2);
   orders.add(1, L"TRANSPORT 2 20 SILV");
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, other).at(L"SILV") == 120);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT rejects quartermaster to non-quartermaster direction", "[Commands]")
+{
+  useOther();
+  qualifyTransport();
+  orders.add(1, L"TRANSPORT 2 20 SILV");
+
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 100);
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, other).at(L"SILV") == 100);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT permits transfers between quartermasters", "[Commands]")
+{
+  useOther();
+  qualifyTransport();
+  other.skillDays[L"QUAM"] = 30;
+  StructureMock destinationStructure;
+  destinationStructure.owner = 2;
+  structures.entries.push_back(&destinationStructure);
+  orders.add(1, L"TRANSPORT 2 20 SILV");
+
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 80);
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, other).at(L"SILV") == 120);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE rejects a quartermaster destination", "[Commands]")
+{
+  useOther();
+  qualifyTransport();
+  other.skillDays[L"QUAM"] = 30;
+  StructureMock destinationStructure;
+  destinationStructure.owner = 2;
+  structures.entries.push_back(&destinationStructure);
+  orders.add(1, L"DISTRIBUTE 2 20 SILV");
+
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 100);
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, other).at(L"SILV") == 100);
 }
 
 TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE can reach a neighboring region", "[Commands]")
@@ -1588,11 +1630,74 @@ TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE can reach a neighboring r
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, other).at(L"SILV") == 120);
 }
 
+TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT transfers across a reported eastern map boundary", "[Commands]")
+{
+  useOther();
+  qualifyTransport(2);
+  unit.x = 39;
+  unit.y = 25;
+  other.x = 0;
+  other.y = 22;
+  region.x = 39;
+  region.y = 25;
+  region.report = L"Exits:\n  Northeast : plain (0,24) in Province.\n";
+  regions.entries = { &region };
+  orders.add(1, L"TRANSPORT 2 20 SILV");
+
+  const Counts source = Commands::calculateAfterCommandItemCountsForUnit(data, unit);
+  const Counts destination = Commands::calculateAfterCommandItemCountsForUnit(data, other);
+
+  CHECK(source.at(L"SILV") == 80);
+  CHECK(destination.at(L"SILV") == 120);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE transfers across a reported western map boundary", "[Commands]")
+{
+  useOther();
+  qualifyTransport(2);
+  unit.x = 39;
+  unit.y = 25;
+  other.x = 0;
+  other.y = 22;
+  region.x = 0;
+  region.y = 22;
+  region.report = L"Exits:\n  Southwest : plain (39,23) in Province.\n";
+  regions.entries = { &region };
+  orders.add(2, L"DISTRIBUTE 1 20 SILV");
+
+  const Counts source = Commands::calculateAfterCommandItemCountsForUnit(data, other);
+  const Counts destination = Commands::calculateAfterCommandItemCountsForUnit(data, unit);
+
+  CHECK(source.at(L"SILV") == 80);
+  CHECK(destination.at(L"SILV") == 120);
+}
+
+TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE delivers to a new unit across a reported map boundary", "[Commands]")
+{
+  useNew();
+  qualifyTransport();
+  unit.x = 39;
+  unit.y = 25;
+  newUnit.x = 0;
+  newUnit.y = 22;
+  region.x = 39;
+  region.y = 25;
+  region.report = L"Exits:\n  Northeast : plain (0,24) in Province.\n";
+  regions.entries = { &region };
+  orders.add(1, L"DISTRIBUTE NEW 1 20 SILV");
+
+  const Counts source = Commands::calculateAfterCommandItemCountsForUnit(data, unit);
+  const Counts destination = Commands::calculateAfterCommandItemCountsForUnitNew(data, newUnit);
+
+  CHECK(source.at(L"SILV") == 80);
+  CHECK(destination.at(L"SILV") == 120);
+}
+
 TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT rejects destinations beyond its range", "[Commands]")
 {
   useOther();
   other.x = 4;
-  qualifyTransport();
+  qualifyTransport(2);
   orders.add(1, L"TRANSPORT 2 20 SILV");
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 100);
 }
@@ -1623,7 +1728,7 @@ TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE requires a qualified cara
 TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT ALL EXCEPT retains the reserve", "[Commands]")
 {
   useOther();
-  qualifyTransport();
+  qualifyTransport(2);
   orders.add(1, L"TRANSPORT 2 ALL SILV EXCEPT 15");
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 15);
 }
@@ -1639,7 +1744,7 @@ TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE ALL EXCEPT retains the re
 TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT ALL transfers the entire source balance", "[Commands]")
 {
   useOther();
-  qualifyTransport();
+  qualifyTransport(2);
   orders.add(1, L"TRANSPORT 2 ALL SILV");
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).count(L"SILV") == 0);
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, other).at(L"SILV") == 200);
@@ -1657,7 +1762,7 @@ TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE ALL transfers the entire 
 TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT rejects item before quantity", "[Commands]")
 {
   useOther();
-  qualifyTransport();
+  qualifyTransport(2);
   orders.add(1, L"TRANSPORT 2 SILV 20");
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 100);
 }
@@ -1709,7 +1814,7 @@ TEST_CASE_METHOD(CommandsFixture, "Commands new-unit transfer preview rejects DI
 TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT rejects insufficient inventory", "[Commands]")
 {
   useOther();
-  qualifyTransport();
+  qualifyTransport(2);
   orders.add(1, L"TRANSPORT 2 101 SILV");
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 100);
 }
@@ -1722,12 +1827,12 @@ TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE rejects insufficient inve
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 100);
 }
 
-TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT can deliver to a new unit", "[Commands]")
+TEST_CASE_METHOD(CommandsFixture, "Commands TRANSPORT rejects a non-quartermaster new-unit destination", "[Commands]")
 {
   useNew();
   qualifyTransport();
   orders.add(1, L"TRANSPORT NEW 1 20 SILV");
-  CHECK(Commands::calculateAfterCommandItemCountsForUnitNew(data, newUnit).at(L"SILV") == 120);
+  CHECK(Commands::calculateAfterCommandItemCountsForUnitNew(data, newUnit).at(L"SILV") == 100);
 }
 
 TEST_CASE_METHOD(CommandsFixture, "Commands DISTRIBUTE can deliver to a new unit", "[Commands]")
@@ -1767,7 +1872,7 @@ TEST_CASE_METHOD(CommandsFixture, "Commands new-unit TRANSPORT transfers only ne
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 100);
 }
 
-TEST_CASE_METHOD(CommandsFixture, "Commands new-unit DISTRIBUTE transfers only new-unit inventory to the qualified destination", "[Commands]")
+TEST_CASE_METHOD(CommandsFixture, "Commands new-unit DISTRIBUTE cannot send to a qualified destination", "[Commands]")
 {
   useOther();
   useNew();
@@ -1775,8 +1880,8 @@ TEST_CASE_METHOD(CommandsFixture, "Commands new-unit DISTRIBUTE transfers only n
   structure.owner = 2;
   structures.entries = { &structure };
   orders.add(1, L"DISTRIBUTE 2 20 SILV", true);
-  CHECK(Commands::calculateAfterCommandItemCountsForUnitNew(data, newUnit).at(L"SILV") == 80);
-  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, other).at(L"SILV") == 120);
+  CHECK(Commands::calculateAfterCommandItemCountsForUnitNew(data, newUnit).at(L"SILV") == 100);
+  CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, other).at(L"SILV") == 100);
   CHECK(Commands::calculateAfterCommandItemCountsForUnit(data, unit).at(L"SILV") == 100);
 }
 

@@ -37,6 +37,131 @@
 #include "Data/StructureRepository.hpp"
 #include "Data/StructInfoRepository.hpp"
 
+namespace
+{
+template<typename Repository>
+struct UnitErrorsEmptyRepositoryMock : Repository
+{
+};
+
+struct UnitErrorsReportRepositoryMock : ReportRepository
+{
+  bool getLatestPeriod(int& resultMonth, int& resultYear) const override
+  {
+    if (!hasPeriod)
+      return false;
+    resultMonth = month;
+    resultYear = year;
+    return true;
+  }
+  bool hasPeriod { true };
+  int month { 6 };
+  int year { 10 };
+};
+
+class UnitErrorEventMock : public Event
+{
+public:
+  UnitErrorEventMock(int unit, const std::wstring& message, int month, int year, bool error)
+    : Event(unit, 1, message, month, year), error_(error) {}
+  bool isErrorEvent() const override { return error_; }
+private:
+  bool error_;
+};
+
+struct UnitErrorsEventRepositoryMock : EventRepository
+{
+  void addEvent(int unit, const std::wstring& message, int month, int year, bool error = true)
+  {
+    entries.emplace_back(unit, message, month, year, error);
+  }
+  std::size_t size() const override { return entries.size(); }
+  const Event& at(std::size_t index) const override { return entries.at(index); }
+  std::vector<UnitErrorEventMock> entries;
+};
+
+struct LatestUnitErrorsFixture
+{
+  UnitErrorsReportRepositoryMock reports;
+  UnitErrorsEventRepositoryMock events;
+  UnitErrorsEmptyRepositoryMock<BattleRepository> battles;
+  UnitErrorsEmptyRepositoryMock<FactionRepository> factions;
+  UnitErrorsEmptyRepositoryMock<ItemRepository> items;
+  UnitErrorsEmptyRepositoryMock<OrderRepository> orders;
+  UnitErrorsEmptyRepositoryMock<RegionRepository> regions;
+  UnitErrorsEmptyRepositoryMock<SkillRepository> skills;
+  UnitErrorsEmptyRepositoryMock<StructureRepository> structures;
+  UnitErrorsEmptyRepositoryMock<StructInfoRepository> structureInfo;
+  UnitErrorsEmptyRepositoryMock<UnitRepository> units;
+  UnitErrorsEmptyRepositoryMock<UnitNewRepository> newUnits;
+  AppData appData { AppData::Repositories {
+    reports, factions, items, skills, regions, units, newUnits,
+    battles, events, structures, structureInfo, orders
+  } };
+};
+}
+
+TEST_CASE_METHOD(LatestUnitErrorsFixture, "Unit errors include only errors from the latest report month", "[AppDataUtils][UnitErrors]")
+{
+  events.addEvent(101, L"Old error", 5, 10);
+  events.addEvent(101, L"Current first error", 6, 10);
+  events.addEvent(101, L"Current second error", 6, 10);
+
+  const auto errors = AppDataUtils::getUnitErrorsForLatestPeriod(appData, 101);
+
+  REQUIRE(errors.size() == 2);
+  CHECK(errors.front()->getMessage() == L"Current first error");
+  CHECK(errors.back()->getMessage() == L"Current second error");
+}
+
+TEST_CASE_METHOD(LatestUnitErrorsFixture, "Unit errors distinguish identical months in different years", "[AppDataUtils][UnitErrors]")
+{
+  events.addEvent(101, L"Previous year error", 6, 9);
+  events.addEvent(101, L"Current year error", 6, 10);
+
+  const auto errors = AppDataUtils::getUnitErrorsForLatestPeriod(appData, 101);
+
+  REQUIRE(errors.size() == 1);
+  CHECK(errors.front()->getMessage() == L"Current year error");
+}
+
+TEST_CASE_METHOD(LatestUnitErrorsFixture, "Unit errors exclude other units' current errors", "[AppDataUtils][UnitErrors]")
+{
+  events.addEvent(102, L"Another unit's error", 6, 10);
+
+  const auto errors = AppDataUtils::getUnitErrorsForLatestPeriod(appData, 101);
+
+  CHECK(errors.empty());
+}
+
+TEST_CASE_METHOD(LatestUnitErrorsFixture, "Unit errors exclude ordinary events from the current turn", "[AppDataUtils][UnitErrors]")
+{
+  events.addEvent(101, L"Ordinary event", 6, 10, false);
+
+  const auto errors = AppDataUtils::getUnitErrorsForLatestPeriod(appData, 101);
+
+  CHECK(errors.empty());
+}
+
+TEST_CASE_METHOD(LatestUnitErrorsFixture, "A latest report without errors does not show historical errors", "[AppDataUtils][UnitErrors]")
+{
+  events.addEvent(101, L"Old error", 5, 10);
+
+  const auto errors = AppDataUtils::getUnitErrorsForLatestPeriod(appData, 101);
+
+  CHECK(errors.empty());
+}
+
+TEST_CASE_METHOD(LatestUnitErrorsFixture, "Unit errors show nothing when no report turn is available", "[AppDataUtils][UnitErrors]")
+{
+  reports.hasPeriod = false;
+  events.addEvent(101, L"Error without a report turn", 6, 10);
+
+  const auto errors = AppDataUtils::getUnitErrorsForLatestPeriod(appData, 101);
+
+  CHECK(errors.empty());
+}
+
 struct AppDataUtilsFixture
 {
   BattleRepository battles;

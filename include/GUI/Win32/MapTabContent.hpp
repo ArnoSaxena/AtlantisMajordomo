@@ -434,6 +434,7 @@ private:
   void onMapRightClick(POINT pointInMapClient);
   void showGiveToUnitDialog(HWND ownerWindow);
   void handleGiveDialogAccept(HWND dlgHwnd);
+  void showGiveAllItemsDialog(HWND ownerWindow);
   void updateRegionDetailsView(const Region* region);
   void populateResourcesList(const Region* region);
   void populateForSaleList(const Region* region);

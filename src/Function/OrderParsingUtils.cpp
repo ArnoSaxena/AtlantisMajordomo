@@ -802,6 +802,7 @@ bool tryParseTransportOrder(const std::wstring& orderLine, TransportOrder& parse
   {
     return false;
   }
+  parsedOrder.isDistribute = keyword == L"DISTRIBUTE";
 
   if (tokenIndex < tokens.size() && StringUtils::toUpper(tokens[tokenIndex]) == L"NEW")
   {

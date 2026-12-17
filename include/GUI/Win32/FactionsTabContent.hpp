@@ -75,6 +75,11 @@ private:
   HWND yearEdit_ { nullptr };
   HWND passwordLabel_ { nullptr };
   HWND passwordEdit_ { nullptr };
+  HWND factionTypesLabel_ { nullptr };
+  HWND factionTypesList_ { nullptr };
+  HWND factionTypesSaveButton_ { nullptr };
+  HWND factionTypesResetButton_ { nullptr };
+  HWND factionTypesWarning_ { nullptr };
   HWND taxedTradedCurrentLabel_ { nullptr };
   HWND taxedTradedCurrentEdit_ { nullptr };
   HWND taxedTradedMaxLabel_ { nullptr };
@@ -133,4 +138,7 @@ private:
   void saveAttitudeEdits();
   void clearFields();
   void saveSelectedFaction();
+  void updateFactionTypes(const Faction* faction);
+  void saveFactionTypes(bool reset);
+  void updateFactionTypeWarning();
 };
